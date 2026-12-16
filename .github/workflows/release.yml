@@ -1,0 +1,83 @@
+name: Driver release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+concurrency:
+  group: driver-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  knowledge-export:
+    uses: ./.github/workflows/knowledge-export.yml
+  build:
+    needs: knowledge-export
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.11'
+      - name: Build and verify exact release artifacts
+        env:
+          PROTECTED: ${{ github.ref_protected }}
+        run: |
+          if ($env:PROTECTED -ne 'true') { throw 'Protect the release tag first' }
+          git merge-base --is-ancestor HEAD origin/master
+          if ($LASTEXITCODE) { throw 'Tag must point to a commit on master' }
+          $eventCommit = git rev-parse --verify ($env:GITHUB_SHA + '^{commit}')
+          if ((git rev-parse HEAD) -cne $eventCommit) { throw 'Checkout differs from release event.' }
+          ./scripts/build-release.ps1 -Tag $env:GITHUB_REF_NAME -Repository $env:GITHUB_REPOSITORY -Output (Join-Path $env:RUNNER_TEMP 'driver-dist')
+      - name: Sign provenance for the verified assets
+        uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
+        with:
+          subject-path: '${{ runner.temp }}/driver-dist/*'
+      - name: Pass the verified artifacts to the publisher
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: driver-dist
+          path: ${{ runner.temp }}/driver-dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: driver-dist
+          path: dist/
+      - name: Publish verified Driver assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_PROTECTED" = true
+          cd dist
+          sha256sum --check SHA256SUMS
+          for path in *; do gh attestation verify "$path" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "$GITHUB_REF"; done
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft > "$RUNNER_TEMP/driver-draft"; then
+            test "$(cat "$RUNNER_TEMP/driver-draft")" = true
+            gh release upload "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "Windows x64 Driver tools, Mock, Signal Garden and the S9A5 adapter. See driver-manifest.json and SHA256SUMS."
+          fi
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

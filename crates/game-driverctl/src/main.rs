@@ -2,6 +2,7 @@ mod launch;
 mod scenario;
 mod session;
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 use session::{driver_endpoint, invoke, Failure};
 use windows_sys::Win32::{
@@ -51,6 +52,58 @@ fn endpoint(selection: &Value) -> Result<Option<String>, Failure> {
     Ok(None)
 }
 
+fn release_info() -> Value {
+    let agent = automation_core::AGENT_API_VERSION;
+    let api = driver_api::DRIVER_API_VERSION;
+    let agent_versions: Vec<String> = (0..=agent.minor)
+        .map(|minor| format!("{}.{minor}", agent.major))
+        .collect();
+    json!({
+        "schema_version": "1.0",
+        "component": "driver",
+        "version": env!("CARGO_PKG_VERSION"),
+        "agent_api": agent_versions,
+        "driver_api": format!("{}.{}", api.major, api.minor),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+    })
+}
+
+#[derive(Deserialize)]
+struct InstalledPlugin {
+    id: String,
+    plugin: String,
+}
+
+fn doctor() -> Result<Value, Failure> {
+    let executable = std::env::current_exe()?;
+    let mut installed: Vec<_> = [
+        ("tools", "game-driverctl.exe"),
+        ("mock", "driver-mock.exe"),
+        ("signal-garden", "driver-signal-garden.exe"),
+    ]
+    .into_iter()
+    .filter_map(|(id, name)| {
+        (id == "tools" || executable.with_file_name(name).is_file()).then_some(id.to_owned())
+    })
+    .collect();
+    if let Ok(bytes) = std::fs::read(executable.with_file_name("adapter.json")) {
+        if let Ok(adapter) = serde_json::from_slice::<InstalledPlugin>(&bytes) {
+            let path = std::path::Path::new(&adapter.plugin);
+            if path.file_name() == Some(path.as_os_str())
+                && path.extension().is_some_and(|ext| ext == "dll")
+                && executable.with_file_name(path).is_file()
+            {
+                installed.push(adapter.id);
+            }
+        }
+    }
+    let mut result = release_info();
+    result["installed_components"] = json!(installed);
+    result["endpoints"] = json!(session::sessions()?);
+    Ok(result)
+}
+
 async fn execute() -> Result<Option<Value>, Failure> {
     let mut args = std::env::args().skip(1);
     let mut selection = json!({});
@@ -71,7 +124,7 @@ async fn execute() -> Result<Option<Value>, Failure> {
     }
     let target = endpoint(&selection)?;
     let Some(command) = positional.first().map(String::as_str) else {
-        return Err(invalid("game-driverctl [--pid PID | --endpoint PIPE | --instance NAME] <sessions|start|run|info|snapshot|tree|find|ui.read|panel.read|action|extension|wait|watch|close>"));
+        return Err(invalid("game-driverctl [--pid PID | --endpoint PIPE | --instance NAME] <version|doctor|sessions|start|run|info|snapshot|tree|find|ui.read|panel.read|action|extension|wait|watch|close>"));
     };
     match (command, &positional[1..]) {
         ("__serve", [endpoint]) => {
@@ -85,6 +138,24 @@ async fn execute() -> Result<Option<Value>, Failure> {
                 .await?;
             Ok(Value::Null)
         }
+        ("version" | "--version", []) if target.is_none() => {
+            println!("game-driverctl {}", env!("CARGO_PKG_VERSION"));
+            return Ok(None);
+        }
+        ("version", [flag]) if flag == "--json" && target.is_none() => Ok(release_info()),
+        ("doctor", []) if target.is_none() => {
+            let info = doctor()?;
+            println!("game-driverctl {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "Local driver pipes: {}",
+                info["endpoints"].as_array().unwrap().len()
+            );
+            return Ok(None);
+        }
+        ("doctor", [flag]) if flag == "--json" && target.is_none() => doctor(),
+        ("version" | "--version" | "doctor", _) => Err(invalid(
+            "version and doctor take only an optional --json and no target",
+        )),
         ("sessions", []) if target.is_none() => Ok(json!({"endpoints":session::sessions()?})),
         ("run" | "start", [file]) => scenario::run(file, target, command == "start").await,
         ("sessions" | "run" | "start", _) => Err(invalid(

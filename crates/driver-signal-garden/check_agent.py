@@ -38,7 +38,7 @@ def action_id():
     return f"{time.time_ns() // 1_000_000}:{uuid.uuid4()}"
 
 
-def verify(endpoint):
+def verify(endpoint, expected_version=None):
     kind = "signal_garden.set_lamp"
     lamps = dict.fromkeys(("amber", "blue", "green"), False)
     paths = ["/scene", "/details/lamps", "/details/complete"]
@@ -47,10 +47,12 @@ def verify(endpoint):
         assert hello["sessionId"] != observer["sessionId"], observer
         assert hello["instanceId"] == observer["instanceId"], observer
         info = result(write("info"))
-        assert (info["driver"], info["build"]) == ("signal_garden", "1.0.0"), info
+        assert info["driver"] == "signal_garden", info
+        version = info["build"]
+        assert version and (expected_version is None or expected_version == version), info
         identity = {
-            "gameId": "signal_garden", "gameVersion": "1.0.0", "driverId": "signal_garden",
-            "driverVersion": "1.0.0", "backendId": "loopback-tcp", "backendVersion": "1.0.0",
+            "gameId": "signal_garden", "gameVersion": version, "driverId": "signal_garden",
+            "driverVersion": version, "backendId": "loopback-tcp", "backendVersion": version,
         }
         assert hello["identity"] == observer["identity"] == info["identity"] == identity
         with session(endpoint, minor=1) as (legacy, legacy_hello):
@@ -120,6 +122,6 @@ if __name__ == "__main__":
         try:
             host, port = game.stdout.readline().strip().split(":")
             assert host == "127.0.0.1"
-            print(json.dumps(verify((host, int(port))), indent=2))
+            print(json.dumps(verify((host, int(port)), sys.argv[2] if len(sys.argv) > 2 else None), indent=2))
         finally:
             game.terminate()

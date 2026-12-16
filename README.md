@@ -162,63 +162,19 @@ flowchart TB
 | [Mock](docs/使用指南/模拟环境.md) | 模拟客户端 | Windows x64 | 用于接口调试及自动化测试 |
 | [Signal Garden](docs/使用指南/信号花园.md) | 信号花园 | 本机 TCP | 独立游戏接入示例 |
 
-雾神版本的实机验证覆盖客户端初始化、实例发现、版本匹配、能力声明及状态读取。本次未执行实机业务动作。轻装上阵版本保留现有适配实现及相关资料，本次未编译、测试或部署。
+雾神候选插件已在隔离客户端完成只读联测，覆盖宿主加载、实例发现、协议协商、能力声明、状态读取和 Framework 实例识别。每个进入推荐配套的发行插件需有对应的签名只读摘要。轻装上阵版本保留现有适配实现及相关资料，本次未编译、测试或部署。
 
 ## 快速开始
 
-### 开发环境
-
-- Windows x64、Rust MSVC 工具链、Visual Studio C++ 构建工具和 Windows SDK
-- PowerShell 7
-- Python 3.11 及以上版本，用于开发检查和知识导出
-
-### 编译
-
-在仓库根目录执行以下命令，构建命令行工具和模拟客户端。
+Windows x64 开发者可以从[发行页](https://github.com/DogDogWoW/game-client-driver/releases)下载同一版本的工具与 Mock，解压后即可使用。安装步骤、摘要校验和模拟用例见[预编译组件](docs/使用指南/预编译组件.md)。
 
 ```powershell
-cargo build --locked -p game-driverctl -p driver-mock
+.\game-driverctl.exe --version
+.\game-driverctl.exe doctor --json
+.\game-driverctl.exe sessions
 ```
 
-需要接入雾神版本时，再单独构建对应的 Driver。
-
-```powershell
-cargo build --locked -p driver-s9a5
-```
-
-### 运行模拟客户端
-
-首次使用建议通过 Mock 熟悉接口，无需准备游戏客户端、游戏服务端或模型服务。
-
-在第一个 PowerShell 窗口启动 Mock，并保持窗口打开。
-
-```powershell
-cargo run --locked -p driver-mock
-```
-
-在第二个 PowerShell 窗口进入同一仓库根目录。使用相同的构建目录，列出当前实例。
-
-```powershell
-$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
-$cli = (Resolve-Path (Join-Path $target 'debug/game-driverctl.exe')).Path
-& $cli sessions
-Get-Process -Name driver-mock | Select-Object Id, StartTime
-```
-
-根据启动时间和端点末尾的进程号选择刚启动的 Mock。以下命令先核对目标和初始场景，再运行[城镇用例](crates/game-driverctl/examples/mock-town.json)。
-
-```powershell
-$mockPid = [int](Read-Host '输入新启动的 Mock 进程 ID')
-$info = (& $cli --pid $mockPid info | ConvertFrom-Json).result
-if ($info.driver -ne 'mock') { throw '目标不是默认 Mock' }
-$state = (& $cli --pid $mockPid state | ConvertFrom-Json).result
-if ($state.snapshot.scene -ne 'character_select') { throw '请使用新启动的 Mock' }
-& $cli --pid $mockPid run crates/game-driverctl/examples/mock-town.json
-if ($LASTEXITCODE) { throw '用例执行失败' }
-& $cli --pid $mockPid snapshot
-```
-
-最终快照应显示 `scene` 为 `town`、`position.x` 为 `10`。在第一个窗口按 Ctrl+C 结束本次 Mock。需要自动启动、验证和清理的单窗口脚本，见[快速开始](docs/快速开始.md)。
+尚无正式资产时，可在[源码开发环境](docs/使用指南/编译与运行.md)运行[单窗口演练](docs/快速开始.md)，或按[发行流程](docs/项目维护/发行流程.md)构建本地候选包。
 
 ### 接入实际客户端
 

@@ -108,7 +108,7 @@ def sources():
 def architecture():
     crates = {p.parent.name: tomllib.loads(p.read_text(encoding="utf-8")) for p in (ROOT/"crates").glob("*/Cargo.toml")}
     allowed = {"automation-core": set(), "driver-api": {"automation-core"}, "automation-runtime": {"driver-api"},
-               "driver-dnf": {"driver-api"}, "game-driverctl": {"quiet-launch"}}
+               "driver-dnf": {"driver-api"}, "game-driverctl": {"quiet-launch", "automation-core", "driver-api"}}
     for name, cfg in crates.items():
         sections = [cfg] + list(cfg.get("target", {}).values())
         deps = {str(v.get("package", dep)) if isinstance(v, dict) else dep for block in sections

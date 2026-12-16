@@ -1,0 +1,120 @@
+"""Smoke-test the CLI, isolated Mock instances and Signal Garden from staged binaries."""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+EXE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def check(bin_dir, example, garden_script):
+    env = dict(os.environ, GAME_DRIVER_LOG="0")
+    cli = bin_dir / "game-driverctl.exe"
+
+    def command(*args):
+        result = subprocess.run([cli, *args], check=True, capture_output=True,
+                                timeout=20, env=env, creationflags=EXE_FLAGS)
+        payload = json.loads(result.stdout)
+        assert payload["ok"], "driver CLI reported an error"
+        return payload["result"]
+
+    version = command("version", "--json")
+    expected_version = version["version"]
+    assert version["agent_api"] and "1.2" in version["agent_api"]
+    assert expected_version in subprocess.check_output([cli, "--version"], text=True)
+    assert command("doctor", "--json")["version"] == expected_version
+
+    def stop(process):
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=10)
+
+    with ExitStack() as stack:
+        targets = []
+        for _ in range(2):
+            proc = subprocess.Popen([bin_dir / "driver-mock.exe"], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    creationflags=EXE_FLAGS)
+            stack.callback(stop, proc)
+            targets.append(("--pid", str(proc.pid)))
+        pipes = {rf"\\.\pipe\game-driver-{target[1]}" for target in targets}
+        for _ in range(60):
+            if pipes.issubset(command("sessions")["endpoints"]):
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("Mock pipe did not become available")
+        active, peer = targets
+        assert {command(*target, "info")["driver"] for target in targets} == {"mock"}
+        identities = [command(*target, "ping")["instanceId"] for target in targets]
+        assert identities[0] != identities[1]
+        assert [command(*target, "snapshot")["scene"] for target in targets] == ["character_select"] * 2
+        command(*active, "run", str(example))
+        snapshot = command(*active, "snapshot")
+        assert (snapshot["scene"], snapshot["position"]["x"]) == ("town", 10)
+        assert command(*peer, "snapshot")["scene"] == "character_select"
+        assert [command(*target, "ping")["instanceId"] for target in targets] == identities
+    print("Mock scenario, independent readback and instance isolation passed")
+
+    result = subprocess.run(
+        [sys.executable, "-B", garden_script, bin_dir / "driver-signal-garden.exe", expected_version],
+        check=True, capture_output=True, timeout=40, env=env, creationflags=EXE_FLAGS,
+    )
+    garden = json.loads(result.stdout)
+    assert garden["driver"] == "signal_garden" and garden["resumed"] and len(garden["receipts"]) == 4
+    print("Signal Garden Agent API, lamp state and session recovery passed")
+
+
+def stop_isolated_cli(executable):
+    # The CLI keeps a session helper alive after its command process exits.
+    # Match only the temporary, uniquely extracted executable.
+    script = """
+$ErrorActionPreference = 'Stop'
+Get-Process -Name game-driverctl -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $env:DRIVER_CHECK_CLI } |
+    ForEach-Object { $_.Kill(); $_.WaitForExit(5000) | Out-Null }
+"""
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+                   check=True, env=dict(os.environ, DRIVER_CHECK_CLI=str(executable)),
+                   timeout=15, stdout=subprocess.DEVNULL, creationflags=EXE_FLAGS)
+
+
+def from_archives(directory):
+    # Extract only the expected payloads into a clean installation.
+    files = {
+        "driver-tools-windows-x64.zip": ["game-driverctl.exe", "examples/mock-town.json"],
+        "driver-mock-windows-x64.zip": ["driver-mock.exe"],
+        "driver-signal-garden-windows-x64.zip": ["driver-signal-garden.exe", "check_agent.py"],
+    }
+    with tempfile.TemporaryDirectory(prefix="driver-check-", dir=directory.parent) as target:
+        clean = Path(target)
+        for zip_name, members in files.items():
+            with ZipFile(directory / zip_name) as archive:
+                for member in members:
+                    archive.extract(member, clean)
+        try:
+            check(clean, clean / "examples/mock-town.json", clean / "check_agent.py")
+        finally:
+            stop_isolated_cli(clean / "game-driverctl.exe")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--dist", type=lambda s: Path(s).resolve())
+    group.add_argument("--bin", type=lambda s: Path(s).resolve())
+    args = parser.parse_args()
+    if args.dist:
+        from_archives(args.dist)
+    else:
+        check(args.bin, ROOT / "crates/game-driverctl/examples/mock-town.json",
+              ROOT / "crates/driver-signal-garden/check_agent.py")

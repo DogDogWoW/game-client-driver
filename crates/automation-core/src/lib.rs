@@ -12,6 +12,8 @@ impl ApiVersion {
     pub const V1: Self = Self { major: 1, minor: 0 };
 }
 
+pub const AGENT_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 2 };
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UiNode {

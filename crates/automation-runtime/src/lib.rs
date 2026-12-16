@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 const RETENTION: Duration = Duration::from_secs(120);
 const MAX_EVENTS: usize = 1024;
-const AGENT_API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 2 };
+use driver_api::AGENT_API_VERSION;
 
 type Reply = Result<Value, DriverError>;
 

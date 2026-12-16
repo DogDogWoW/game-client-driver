@@ -316,7 +316,7 @@ impl Session {
             ),
             None => (
                 "session.open",
-                json!({"apiVersions":[{"major":1,"minor":2}]}),
+                json!({"apiVersions":[automation_core::AGENT_API_VERSION]}),
             ),
         };
         let identity = result(

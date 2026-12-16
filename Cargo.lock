@@ -147,8 +147,10 @@ dependencies = [
 
 [[package]]
 name = "game-driverctl"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
+ "automation-core",
+ "driver-api",
  "quiet-launch",
  "serde",
  "serde_json",
