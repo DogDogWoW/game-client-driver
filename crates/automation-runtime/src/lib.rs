@@ -3363,6 +3363,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_agent_api_negotiates_without_pinning_driver_release() {
+        let open = |versions| {
+            runtime().handshake(
+                &Request {
+                    request_id: "open".into(),
+                    method: "session.open".into(),
+                    params: json!({"apiVersions": versions}),
+                },
+                &mut None,
+                &watch::channel(false).0,
+            )
+        };
+        let stable = json!({"major": 1, "minor": 2});
+        let older = json!({"major": 1, "minor": 1});
+        let future = json!({"major": 1, "minor": 99});
+        let other = json!({"major": 2, "minor": 0});
+        let reply = open(json!([other, older, stable])).unwrap();
+        assert_eq!(reply["apiVersion"], stable);
+        assert!(reply["instanceId"].is_string());
+        assert!(reply["driverApiVersion"].is_object());
+        assert!(reply["capabilities"].is_array());
+        assert_eq!(open(json!([older])).unwrap()["apiVersion"], older);
+        assert_eq!(open(json!([future])).unwrap()["apiVersion"], json!(AGENT_API_VERSION));
+        assert_eq!(open(json!([other])).unwrap_err().code, "INCOMPATIBLE_API");
+    }
+
+    #[tokio::test]
     async fn api12_rejects_malformed_event_selectors() {
         let request = |method: &str, params| Request {
             request_id: method.into(),
