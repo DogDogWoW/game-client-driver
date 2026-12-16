@@ -1,55 +1,53 @@
 # game-client-driver
 
-**Game Client Driver（游戏客户端自动化驱动）** 为脚本和 AI Agent 提供统一的客户端控制与状态查询接口，用于游戏服务端开发过程中的自动化回归测试。
+**Game Client Driver** 让脚本和 AI Agent 从指定测试客户端读取场景、面板和物品数据，执行实例支持的操作，并在操作后重新查询结果。适合排查服务端改动是否正确反映到了客户端。
 
-[快速开始](docs/快速开始.md) · [文档导航](docs/文档导航.md) · [接口参考](docs/接口参考/公共接口.md) · [架构设计](docs/架构设计/整体架构.md) · [参与开发](docs/项目维护/贡献指南.md)
+[下载 Windows x64 发行包](https://github.com/DogDogWoW/game-client-driver/releases/latest) · [独立运行 Mock](docs/快速开始.md) · [雾神接入](docs/版本适配/S9A5/接入指南.md) · [Agent 用例](docs/使用指南/服务端回归与智能体接入.md)
+
+[文档导航](docs/文档导航.md) · [接口参考](docs/接口参考/公共接口.md) · [架构设计](docs/架构设计/整体架构.md) · [参与开发](docs/项目维护/贡献指南.md)
 
 欢迎加入 [Discord 讨论群组](https://discord.gg/R3tbsfaBar)，交流使用经验、反馈问题和讨论开发。
 
-## 项目背景
+## 快速开始
 
-在游戏服务端的开发过程中，大量功能需要配合实际客户端进行验证。
+如果你要在服务端项目里管理多个回归步骤，建议从 [Framework 的快速开始](https://github.com/DogDogWoW/game-automation-framework/blob/master/docs/快速开始.md) 进入。它按项目下载 Driver，接入真实客户端时还能备份和恢复配置。只想检查一次客户端读数，或已有自己的测试脚本，可以直接使用下面的原生工具。
 
-修改背包、装备、技能或副本相关逻辑后，开发者通常需要重新进入游戏，准备测试环境，执行相应操作，再检查客户端表现是否符合预期。随着功能逐渐完善，需要重复验证的内容越来越多，仅靠手工测试很难持续覆盖已有功能。
+在 Windows x64 上下载同一版本的 [工具包](https://github.com/DogDogWoW/game-client-driver/releases/download/v1.0.0/driver-tools-windows-x64.zip) 和 [Mock 包](https://github.com/DogDogWoW/game-client-driver/releases/download/v1.0.0/driver-mock-windows-x64.zip)，按[预编译组件](docs/使用指南/预编译组件.md)校验后分别解压。直接使用发行包无需安装 Rust 或 Python。
 
-我们在开发过程中一直缺少一套能把客户端操作、测试流程、状态检查和结果记录串起来的自动化框架。因此，我们开始将这些重复操作整理成可重跑的测试用例，同时让 AI Agent 能直接操作客户端、观察运行状态并验证代码修改的结果。
+在 Mock 解压目录打开 PowerShell 并运行 `.\driver-mock.exe`。保留这个窗口，在工具包的解压目录打开第二个窗口。
 
-**Game Client Driver 是这套自动化框架的客户端驱动层，负责执行客户端操作并提供实际运行状态。**
+```powershell
+.\game-driverctl.exe sessions
+$mockPid = [int](Read-Host '输入本轮 Mock 的进程号')
+.\game-driverctl.exe --pid $mockPid info
+```
 
-## 主要功能
+确认 `driver` 是 `mock`，且这是刚启动的默认实例。再运行工具包内的城镇用例。
 
-- **客户端控制**　发现、启动、连接和关闭指定实例，调用按键、鼠标、界面交互及游戏内操作接口。
-- **游戏状态读取**　读取角色、地图场景、背包、装备、技能和界面控件等结构化数据。
-- **自动化测试**　通过 JSON 描述测试步骤、参数、等待条件和断言，重复执行相同的验证流程。
-- **事件与动作回执**　订阅事件、等待状态变化、查询动作结果，并在断线后恢复仍有效的会话。
-- **AI Agent 接入**　具备本地工具调用能力的 Agent 可以通过命令行工具或 Agent API 操作客户端并读取执行结果。
-- **多版本与多实例支持**　各版本独立适配，共用公共接口和运行时。每个实例分别维护会话、状态、事件和动作记录。
+```powershell
+.\game-driverctl.exe --pid $mockPid run .\examples\mock-town.json
+.\game-driverctl.exe --pid $mockPid snapshot
+```
 
-具体功能以目标实例公布的能力和当前场景为准。
+用例通过后，最后一次独立查询应返回 `scene=town`、`position.x=10`。在第一个窗口按 Ctrl+C 关闭 Mock。需要一条脚本跑完并清理实例时，见[快速开始](docs/快速开始.md)。
 
-## 使用场景
+## 接入实际客户端
 
-### 游戏服务端回归测试
+[雾神版本（S9A5）](docs/版本适配/S9A5/接入指南.md)使用带 GameNative（SPV1）宿主的 Windows x64 客户端测试副本。可由 [Framework 安装插件](https://github.com/DogDogWoW/game-automation-framework/blob/master/docs/版本适配/S9A5/接入指南.md)，也可下载[雾神插件包](https://github.com/DogDogWoW/game-client-driver/releases/download/v1.0.0/driver-s9a5-windows-x64.zip)自行配置。一个副本选择一种管理方式。
 
-以背包系统为例。修改服务端的物品数据下发逻辑后，可以用同一份测试数据和相同的初始条件重复执行以下检查。
+启动测试副本后，先用 `sessions` 找到目标，核对进程路径，再依次调用 `ping`、`info`、`state`。[只读验证](docs/版本适配/S9A5/只读验证.md)给出了命令和判断条件。正式插件的[实机验收](https://github.com/DogDogWoW/game-automation-framework/actions/runs/49781684519)覆盖初始化、协议和状态读取。角色数据及服务端持久化需要在具体用例中另行验证。
 
-| 步骤 | 验证内容 |
-| --- | --- |
-| 连接客户端 | 确认目标实例、客户端版本及可用能力 |
-| 检查测试环境 | 核对当前角色、场景和背包加载状态 |
-| 读取物品数据 | 获取指定栏位的占用状态、物品 ID 和所需属性 |
-| 执行断言 | 将实际读数与预期结果比较，区分空栏位、物品不符和数据不可读 |
-| 记录结果 | 保留失败步骤、预期值、实际读数和相关事件，供开发者排查 |
+## 接入 Agent
 
-客户端读数用于验证游戏内的实际表现。涉及数据库持久化或服务端内部状态时，还需要在服务端单独核对。具体检查步骤见[服务端回归与 Agent 接入](docs/使用指南/服务端回归与智能体接入.md)。
+工具包中的 [Skill](skills/game-client-driver/SKILL.md) 说明怎样选择实例、调用原生 CLI 和核对结果。将 `skills/game-client-driver` 整个目录放入宿主的技能目录，告诉 Agent 工具包路径与本次允许访问的实例。也可以直接让有本地命令权限的 Agent 阅读该文件。
 
-### AI Agent 辅助开发
+> 只检查我指定的雾神测试副本。核对进程路径和实例身份，列出当前场景与可读能力。如果角色尚未加载，说明哪些检查需要进城后重试。不要执行游戏动作。
 
-在具备本地命令执行能力的开发环境中，可以让 AI Agent 在完成代码修改后，调用 Driver 对修改结果进行验证。
+要让 Agent 通过 MCP 编排多步回归，见 [Framework 的 Agent 接入](https://github.com/DogDogWoW/game-automation-framework/blob/master/docs/使用指南/智能体接入.md)。
 
-> 检查本次背包数据同步逻辑的修改是否生效。连接指定的测试客户端，读取测试角色的背包数据，核对指定栏位的物品信息。如果验证失败，提供实际读数和失败原因。
+## 服务端回归示例
 
-Agent 可以根据当前实例提供的能力组织查询、操作和结果检查。下图展示从修改代码到回归验证的开发流程。开发者或部署工具负责更新测试环境，Driver 负责客户端侧的操作与读取。
+改动物品数据下发逻辑后，可以让脚本读取一个预先指定的栏位。先确认角色和面板已经加载，再比较栏位占用情况、物品 ID 与测试数据。空格、读数不可用、物品不符应分别报告。详细用例见[服务端回归与 Agent 接入](docs/使用指南/服务端回归与智能体接入.md)。
 
 ```mermaid
 flowchart LR
@@ -62,8 +60,6 @@ flowchart LR
     G -->|定位代码问题| A
     G -->|重新确认环境| C
 ```
-
-验证过的流程可以保存为[固定测试用例](crates/game-driverctl/examples/mock-town.json)，供后续开发和回归测试复用。
 
 ## 整体架构
 
@@ -95,8 +91,8 @@ flowchart TB
 | 仓库 | 定位 | 主要职责 |
 | --- | --- | --- |
 | `game-client-driver` | 客户端驱动层 | 客户端控制、状态采集、事件、动作执行及版本适配 |
-| `game-automation-framework` | 自动化执行层 | 测试场景、任务规划、流程编排、模型接入及 Agent 工具 |
-| `automation-knowledge-system` | 知识管理层 | 游戏知识、接口资料、知识检索、纠错与版本治理 |
+| [`game-automation-framework`](https://github.com/DogDogWoW/game-automation-framework) | 自动化执行层 | 测试场景、任务规划、流程编排、模型接入及 Agent 工具 |
+| [`automation-knowledge-system`](https://github.com/DogDogWoW/automation-knowledge-system) | 知识管理层 | 游戏知识、接口资料、知识检索、纠错与版本治理 |
 
 三个仓库可以独立开发和部署。Driver 可以通过[命令行工具](docs/使用指南/命令行工具.md)直接使用，无需安装自动化框架、知识系统或配置模型服务。
 
@@ -162,31 +158,6 @@ flowchart TB
 | [Mock](docs/使用指南/模拟环境.md) | 模拟客户端 | Windows x64 | 用于接口调试及自动化测试 |
 | [Signal Garden](docs/使用指南/信号花园.md) | 信号花园 | 本机 TCP | 独立游戏接入示例 |
 
-雾神候选插件已在隔离客户端完成只读联测，覆盖宿主加载、实例发现、协议协商、能力声明、状态读取和 Framework 实例识别。每个进入推荐配套的发行插件需有对应的签名只读摘要。轻装上阵版本保留现有适配实现及相关资料，本次未编译、测试或部署。
-
-## 快速开始
-
-Windows x64 开发者可以从[发行页](https://github.com/DogDogWoW/game-client-driver/releases)下载同一版本的工具与 Mock，解压后即可使用。安装步骤、摘要校验和模拟用例见[预编译组件](docs/使用指南/预编译组件.md)。
-
-```powershell
-.\game-driverctl.exe --version
-.\game-driverctl.exe doctor --json
-.\game-driverctl.exe sessions
-```
-
-尚无正式资产时，可在[源码开发环境](docs/使用指南/编译与运行.md)运行[单窗口演练](docs/快速开始.md)，或按[发行流程](docs/项目维护/发行流程.md)构建本地候选包。
-
-### 接入实际客户端
-
-使用与 Driver 匹配的客户端及配套宿主，在独立测试环境中按对应版本的文档配置。
-
-- [雾神版本接入指南](docs/版本适配/S9A5/接入指南.md)
-- [轻装上阵版本接入指南（未验证）](docs/版本适配/S5A3/接入指南.md)
-
-## Agent Skill
-
-工具 ZIP 中的 `skills/game-client-driver` 包含[原生诊断 Skill](skills/game-client-driver/SKILL.md)。将整个目录复制到 Agent 宿主的技能目录，即可按实例发现、能力核对和独立读回的步骤验证 Mock 或获授权的客户端。原生 CLI 可独立使用。
-
 ## 多版本扩展与后续计划
 
 不同版本在数据结构、界面布局和操作方式上存在差异，但大量基础能力可以复用。每个版本独立维护自己的实现、配置、接口清单和测试用例，共享公共运行时及游戏数据模型。
@@ -202,6 +173,8 @@ Windows x64 开发者可以从[发行页](https://github.com/DogDogWoW/game-clie
 开发者可以独立贡献一个版本、一组接口或一项测试用例，无需同时完成其他两个仓库的适配工作。
 
 [横向扩展路线](docs/扩展开发/横向扩展路线.md) · [新版本接入](docs/扩展开发/新版本接入.md) · [不同版本实现对照](docs/扩展开发/不同版本实现对照.md) · [新游戏接入](docs/扩展开发/新游戏接入.md)
+
+只维护某个版本时，按[编译与运行](docs/使用指南/编译与运行.md)选择对应模块。轻装上阵版本仅保留源码，本次没有发行二进制。
 
 ## 参与开发
 
