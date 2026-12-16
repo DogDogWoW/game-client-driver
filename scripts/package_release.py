@@ -1,4 +1,4 @@
-"""Build Windows x64 release archives from tested Driver executables."""
+"""Build Windows release archives for the x64 tools and native client plugins."""
 
 import argparse
 from hashlib import file_digest
@@ -16,8 +16,10 @@ from export_knowledge import export
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = "x86_64-pc-windows-msvc"
-PUBLISHABLE = ("game-driverctl", "driver-mock", "driver-signal-garden", "driver-s9a5")
+TARGETS = {
+    "x64": ("x86_64-pc-windows-msvc", ("game-driverctl", "driver-mock", "driver-signal-garden", "driver-s9a5")),
+    "x86": ("i686-pc-windows-msvc", ("driver-s5a3",)),
+}
 RELEASE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+", re.ASCII)
 BUILD_PATH = re.compile(
     rb"(?i)(?:[A-Za-z]:[\\/](?:Users|home|workspace|build|runner|agent|a)[\\/]"
@@ -38,13 +40,21 @@ def document(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
 
 
-def executable(path):
-    data = path.read_bytes()
-    if data[:2] != b"MZ":
-        raise ValueError(f"not a Windows executable: {path.name}")
+def check_pe(data, name, arch):
+    machine, magic = {"x64": (0x8664, 0x20B), "x86": (0x014C, 0x10B)}[arch]
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise ValueError(f"not a Windows executable: {name}")
     pe = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe:pe + 6] != b"PE\0\0\x64\x86":
-        raise ValueError(f"not an x64 executable: {path.name}")
+    if (pe + 26 > len(data) or data[pe:pe + 4] != b"PE\0\0"
+            or struct.unpack_from("<H", data, pe + 4)[0] != machine
+            or struct.unpack_from("<H", data, pe + 24)[0] != magic
+            or bool(struct.unpack_from("<H", data, pe + 22)[0] & 0x2000) != name.endswith(".dll")):
+        raise ValueError(f"unexpected PE type or architecture, expected {arch}: {name}")
+
+
+def executable(path, arch="x64"):
+    data = path.read_bytes()
+    check_pe(data, path.name, arch)
     # Refuse CodeView/PDB references and paths in narrow and wide strings.
     if re.search(rb"RSDS.{20}[^\0\r\n]+\.pdb\0", data, re.IGNORECASE | re.DOTALL):
         raise ValueError(f"debug symbols reference in {path.name}")
@@ -57,9 +67,9 @@ def executable(path):
     return data
 
 
-def dependency_licenses():
-    args = [word for package in PUBLISHABLE for word in ("-p", package)]
-    tree = run("cargo", "tree", "--locked", "--target", TARGET, "--edges", "normal",
+def dependency_licenses(target, packages):
+    args = [word for package in packages for word in ("-p", package)]
+    tree = run("cargo", "tree", "--locked", "--target", target, "--edges", "normal",
                "--prefix", "none", "--format", "{p}", *args)
     cargo = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
     licenses = {}
@@ -119,11 +129,12 @@ def pack(args):
     version = json.loads(run(str(args.bin / "game-driverctl.exe"), "version", "--json"))["result"]
     if (version["version"], version["os"], version["arch"]) != (release, "windows", "x86_64"):
         raise ValueError("CLI metadata does not match the candidate")
-    adapter = {
-        "id": "s9a5", "platform": "windows-x64", "host": "GameNative (SPV1)",
-        "plugin": "driver_s9a5.dll",
-        "client_build": re.search(r'CLIENT_BUILD: &str = "([^"]+)"', (ROOT / "crates/driver-s9a5/src/lib.rs").read_text(encoding="utf-8"))[1],
+    # The targets declare their compatibility builds in different Rust fields.
+    adapters = {
+        "s9a5": ("x64", args.bin, "GameNative (SPV1)", "lib.rs", r'CLIENT_BUILD: &str = "([^"]+)"'),
+        "s5a3": ("x86", args.bin_x86, "ClientPatchPlugin (SPV1)", "driver.rs", r'build: "([^"]+)"\.into\(\),'),
     }
+    metadata = {}
     assets = {
         "tools": ("driver-tools-windows-x64.zip", {
             "skills/game-client-driver/SKILL.md": (ROOT / "skills/game-client-driver/SKILL.md").read_bytes(),
@@ -140,13 +151,22 @@ def pack(args):
             "check_agent.py": (ROOT / "crates/driver-signal-garden/check_agent.py").read_bytes(),
             "信号花园.md": (ROOT / "docs/使用指南/信号花园.md").read_bytes(),
         }),
-        "s9a5": ("driver-s9a5-windows-x64.zip", {
-            "driver_s9a5.dll": executable(args.bin / "driver_s9a5.dll"),
-            "adapter.json": document(adapter),
-            "配置模板.md": (ROOT / "docs/版本适配/S9A5/配置模板.md").read_bytes(),
-            "接入指南.md": (ROOT / "docs/版本适配/S9A5/接入指南.md").read_bytes(),
-        }),
     }
+    for key, (arch, directory, host, filename, pattern) in adapters.items():
+        source = ROOT / "crates" / f"driver-{key}" / "src" / filename
+        builds = re.findall(pattern, source.read_text(encoding="utf-8"))
+        if len(builds) != 1 or not builds[0].endswith("-" + arch):
+            raise ValueError(f"missing or ambiguous {key} client build for {arch}")
+        plugin = f"driver_{key}.dll"
+        docs = ROOT / "docs/版本适配" / key.upper()
+        metadata[key] = {"id": key, "platform": f"windows-{arch}", "host": host,
+                         "plugin": plugin, "client_build": builds[0]}
+        assets[key] = (f"driver-{key}-windows-{arch}.zip", {
+            plugin: executable(directory / plugin, arch),
+            "adapter.json": document(metadata[key]),
+            "配置模板.md": (docs / "配置模板.md").read_bytes(),
+            "接入指南.md": (docs / "接入指南.md").read_bytes(),
+        })
     args.output.mkdir(parents=True, exist_ok=True)
     knowledge_version = (ROOT / "scripts/knowledge-version.txt").read_text(encoding="utf-8").strip()
     url = f"https://github.com/{args.repository}/releases/download/{args.tag}/"
@@ -156,7 +176,7 @@ def pack(args):
         "THIRD_PARTY_NOTICES.md": (ROOT / "docs/项目维护/第三方声明.md").read_bytes(),
         "对应源码.txt": (source + "\n").encode(),
     }
-    licenses = dependency_licenses()
+    licenses = {arch: dependency_licenses(*target) for arch, target in TARGETS.items()}
     with tempfile.TemporaryDirectory(prefix="driver-release-", dir=args.output.parent) as staging:
         temporary = Path(staging)
         exported = temporary / "knowledge"
@@ -169,7 +189,8 @@ def pack(args):
         records = []
         for asset_id, (name, files) in assets.items():
             path = temporary / name
-            write_zip(path, files | common | (licenses if asset_id != "knowledge" else {}))
+            arch = adapters[asset_id][0] if asset_id in adapters else "x64"
+            write_zip(path, files | common | (licenses[arch] if asset_id != "knowledge" else {}))
             entry = {"id": asset_id, "name": name, "url": url + name,
                      "size": path.stat().st_size, "sha256": digest(path)}
             if asset_id == "knowledge":
@@ -180,8 +201,8 @@ def pack(args):
             "schema_version": "1.0", "component": "driver", "version": release, "tag": args.tag,
             "commit": commit, "platform": "windows-x64", "candidate": args.candidate,
             "provides": {"agent_api": version["agent_api"], "driver_api": version["driver_api"]},
-            "adapters": ["mock", "signal-garden", "s9a5"],
-            "source": source, "assets": records, "adapter_metadata": {"s9a5": adapter},
+            "adapters": ["mock", "signal-garden", *metadata],
+            "source": source, "assets": records, "adapter_metadata": metadata,
             "provenance": {"type": "github-artifact-attestation",
                            "repository": args.repository, "workflow": ".github/workflows/release.yml"},
         }))
@@ -196,6 +217,7 @@ def pack(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=lambda s: Path(s).resolve(), required=True)
+    parser.add_argument("--bin-x86", type=lambda s: Path(s).resolve(), required=True)
     parser.add_argument("--output", type=lambda s: Path(s).resolve(), required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--repository", default="DogDogWoW/game-client-driver")

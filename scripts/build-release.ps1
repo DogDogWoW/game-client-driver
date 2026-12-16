@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $target = 'x86_64-pc-windows-msvc'
+$x86Target = 'i686-pc-windows-msvc'
 $root = Split-Path -Parent $PSScriptRoot
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 if (!$env:CARGO_TARGET_DIR) {
@@ -28,8 +29,12 @@ $env:CARGO_ENCODED_RUSTFLAGS = (@($flags) + '-Clink-arg=/DEBUG:NONE') -join [cha
 $env:CARGO_PROFILE_RELEASE_DEBUG = '0'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PYTHONUTF8 = '1'
-$cargoArgs = @('--locked', '--release', '--target', $target)
-if ($Offline) { $cargoArgs += '--offline' }
+$commonArgs = @('--locked', '--release')
+if ($Offline) {
+    $commonArgs += '--offline'
+    $env:CARGO_NET_OFFLINE = 'true'
+}
+$cargoArgs = $commonArgs + @('--target', $target)
 
 Push-Location -LiteralPath $root
 try {
@@ -48,10 +53,12 @@ try {
     python -B scripts/check_driver_interface_reference.py --driver s9a5
 
     cargo build @cargoArgs -p game-driverctl -p driver-mock -p driver-signal-garden -p driver-s9a5
+    cargo build @commonArgs --target $x86Target -p driver-s5a3
     cargo test @cargoArgs -p automation-runtime --lib public_agent_api_negotiates
     cargo test @cargoArgs -p driver-s9a5 --lib
     $bin = Join-Path (Join-Path $env:CARGO_TARGET_DIR $target) 'release'
-    $packArgs = @('--bin', $bin, '--output', $destination, '--tag', $Tag, '--repository', $Repository)
+    $x86Bin = Join-Path (Join-Path $env:CARGO_TARGET_DIR $x86Target) 'release'
+    $packArgs = @('--bin', $bin, '--bin-x86', $x86Bin, '--output', $destination, '--tag', $Tag, '--repository', $Repository)
     if ($Candidate) { $packArgs += '--candidate' }
     python -B scripts/package_release.py @packArgs
     python -B scripts/check_release.py --dist $destination

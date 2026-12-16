@@ -1,4 +1,4 @@
-"""Smoke-test the CLI, isolated Mock instances and Signal Garden from staged binaries."""
+"""Check packaged plugins without loading them and smoke-test the standalone tools."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 from zipfile import ZipFile
+
+from package_release import check_pe, digest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,7 +90,31 @@ Get-Process -Name game-driverctl -ErrorAction SilentlyContinue |
                    timeout=15, stdout=subprocess.DEVNULL, creationflags=EXE_FLAGS)
 
 
+def check_plugins(directory):
+    manifest = json.loads((directory / "driver-manifest.json").read_bytes())
+    sums = (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    assets = {item["id"]: item for item in manifest["assets"]}
+    for key, arch in (("s9a5", "x64"), ("s5a3", "x86")):
+        asset = assets[key]
+        name = f"driver-{key}-windows-{arch}.zip"
+        path = directory / name
+        if (asset["name"] != name or asset["size"] != path.stat().st_size
+                or asset["sha256"] != digest(path) or f"{asset['sha256']}  {name}" not in sums):
+            raise ValueError(f"invalid release asset: {name}")
+        with ZipFile(path) as archive:
+            adapter = json.loads(archive.read("adapter.json"))
+            plugin = f"driver_{key}.dll"
+            if (key not in manifest["adapters"] or adapter != manifest["adapter_metadata"][key]
+                    or adapter["id"] != key or adapter["platform"] != f"windows-{arch}"
+                    or adapter["plugin"] != plugin or not adapter["client_build"].endswith("-" + arch)
+                    or [p for p in archive.namelist() if p.endswith(".dll")] != [plugin]):
+                raise ValueError(f"invalid adapter metadata or contents: {name}")
+            check_pe(archive.read(plugin), plugin, arch)
+        print(f"{key} {arch} plugin archive, metadata and digest passed")
+
+
 def from_archives(directory):
+    check_plugins(directory)
     # Extract only the expected payloads into a clean installation.
     files = {
         "driver-tools-windows-x64.zip": ["game-driverctl.exe", "examples/mock-town.json",

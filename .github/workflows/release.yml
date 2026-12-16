@@ -31,6 +31,8 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.11'
+      - name: Install the x86 Rust standard library for S5A3
+        run: rustup target add i686-pc-windows-msvc
       - name: Build and verify exact release artifacts
         env:
           PROTECTED: ${{ github.ref_protected }}
@@ -78,6 +80,6 @@ jobs:
             test "$(cat "$RUNNER_TEMP/driver-draft")" = true
             gh release upload "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "Windows x64 Driver tools, Mock, Signal Garden and the S9A5 adapter. See driver-manifest.json and SHA256SUMS."
+            gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "Windows x64 tools, Mock, Signal Garden and S9A5. S5A3 is a separate Windows x86 plugin (build checked only, no live client validation). See driver-manifest.json and SHA256SUMS."
           fi
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
