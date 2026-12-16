@@ -1,0 +1,77 @@
+{
+  "inputs": {
+    "firstBinding": "I21",
+    "firstSkillId": 92,
+    "secondBinding": "I24",
+    "secondSkillId": 75,
+    "returnBinding": "I84"
+  },
+  "steps": [
+    {
+      "method": "state",
+      "assert": [
+        {"path": "/snapshot/scene", "equals": "dungeon"},
+        {"path": "/snapshot/details/dungeon_entry/dungeonId", "equals": 5000},
+        {"path": "/snapshot/details/map_index", "equals": 36250},
+        {"path": "/snapshot/details/last_skill", "equals": null}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action": {"kind": "press_binding", "bindingId": {"$ref": "firstBinding"}, "durationMs": 100}},
+      "assert": [
+        {"path": "/detail/binding/actionId", "equals": {"$ref": "firstBinding"}},
+        {"path": "/detail/keyPublished", "equals": true},
+        {"path": "/detail/released", "equals": true},
+        {"path": "/detail/releaseInterrupted", "equals": false}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/details/last_skill/skill_index", "equals": {"$ref": "firstSkillId"}, "timeoutMs": 10000}
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/details/combat_action_state", "equals": 0, "timeoutMs": 10000}
+    },
+    {
+      "method": "act",
+      "params": {"action": {"kind": "press_binding", "bindingId": {"$ref": "secondBinding"}, "durationMs": 100}},
+      "assert": [
+        {"path": "/detail/binding/actionId", "equals": {"$ref": "secondBinding"}},
+        {"path": "/detail/keyPublished", "equals": true},
+        {"path": "/detail/released", "equals": true},
+        {"path": "/detail/releaseInterrupted", "equals": false}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/details/last_skill/skill_index", "equals": {"$ref": "secondSkillId"}, "timeoutMs": 10000},
+      "assert": [{"path": "/snapshot/details/map_index", "equals": 36250}]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/details/combat_action_state", "equals": 0, "timeoutMs": 10000}
+    },
+    {
+      "method": "act",
+      "params": {"action": {"kind": "press_binding", "bindingId": {"$ref": "returnBinding"}, "durationMs": 100}},
+      "assert": [
+        {"path": "/detail/binding/actionId", "equals": {"$ref": "returnBinding"}},
+        {"path": "/detail/keyPublished", "equals": true},
+        {"path": "/detail/released", "equals": true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/scene", "equals": "town", "timeoutMs": 10000},
+      "assert": [
+        {"path": "/snapshot/details/last_skill", "equals": null},
+        {"path": "/snapshot/details/map_index", "equals": null},
+        {"path": "/snapshot/details/client_window/onScreen", "equals": true},
+        {"path": "/snapshot/details/client_window/foreground", "equals": false},
+        {"path": "/snapshot/details/audio/status", "equals": "muted"}
+      ]
+    }
+  ]
+}

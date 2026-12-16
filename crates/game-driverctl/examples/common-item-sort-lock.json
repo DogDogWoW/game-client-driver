@@ -1,0 +1,9 @@
+{
+  "inputs": {"sortLockSlot":"1","sortLockItemId":100004,"sortLockTimeoutMs":90000},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"sortLockSlot"}],"fields":["itemId","locked","sortLocked"]},"capture":{"sortLockCursor":"/cursor","sortLockCharacter":"/character","tradeLocked":"/slots/0/locked"},"assert":[{"path":"/slots/0/itemId","equals":{"$ref":"sortLockItemId"}},{"path":"/slots/0/sortLocked","equals":false}]},
+    {"method":"wait","params":{"kinds":["inventory.slot_changed"],"cursor":{"$ref":"sortLockCursor"},"timeoutMs":{"$ref":"sortLockTimeoutMs"},"data":{"character":{"$ref":"sortLockCharacter"},"slot":{"$ref":"sortLockSlot"},"before":{"itemId":{"$ref":"sortLockItemId"},"sortLocked":false},"after":{"itemId":{"$ref":"sortLockItemId"},"sortLocked":true}}},"capture":{"sortLockedCursor":"/event/eventSeq"},"assert":[{"path":"/event/data/changed","equals":["sortLocked"]},{"path":"/event/data/after/locked","equals":{"$ref":"tradeLocked"}}]},
+    {"method":"wait","params":{"kinds":["inventory.slot_changed"],"cursor":{"$ref":"sortLockedCursor"},"timeoutMs":{"$ref":"sortLockTimeoutMs"},"data":{"character":{"$ref":"sortLockCharacter"},"slot":{"$ref":"sortLockSlot"},"before":{"itemId":{"$ref":"sortLockItemId"},"sortLocked":true},"after":{"itemId":{"$ref":"sortLockItemId"},"sortLocked":false}}},"assert":[{"path":"/event/data/changed","equals":["sortLocked"]}]},
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"sortLockSlot"}],"fields":["itemId","locked","sortLocked"]},"assert":[{"path":"/slots/0/itemId","equals":{"$ref":"sortLockItemId"}},{"path":"/slots/0/sortLocked","equals":false},{"path":"/slots/0/locked","equals":{"$ref":"tradeLocked"}}]}
+  ]
+}

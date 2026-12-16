@@ -1,0 +1,11 @@
+{
+  "inputs": {"combatDungeonId":200,"combatSkillId":258,"combatCooldownTimeoutMs":120000,"combatRunEndTimeoutMs":300000},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_id","/details/dungeon_run_id","/details/map_index","/details/dungeon_clear_map_index"]},"capture":{"combatOwner":"/values/~1character","combatRun":"/values/~1details~1dungeon_run_id","combatRoom":"/values/~1details~1map_index","combatCursor":"/cursor"},"assert":[{"path":"/values/~1scene","equals":"dungeon"},{"path":"/values/~1details~1dungeon_id","equals":{"$ref":"combatDungeonId"}},{"path":"/values/~1details~1dungeon_clear_map_index","equals":null}]},
+    {"method":"act","params":{"action":{"kind":"cast_skill","skillId":{"$ref":"combatSkillId"}}},"capture":{"combatAction":"/actionId"},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/runId","equals":{"$ref":"combatRun"}}]},
+    {"method":"wait","params":{"sequence":[{"kind":"skill.cast"},{"kind":"skill.cooldown_started"},{"kind":"skill.cooldown_ended","data":{"cooldownMs":0}}],"data":{"runId":{"$ref":"combatRun"},"dungeonId":{"$ref":"combatDungeonId"},"mapIndex":{"$ref":"combatRoom"},"character":{"$ref":"combatOwner"},"skillId":{"$ref":"combatSkillId"},"actionId":{"$ref":"combatAction"}},"cursor":{"$ref":"combatCursor"},"timeoutMs":{"$ref":"combatCooldownTimeoutMs"}},"assert":[{"path":"/matched","equals":true}]},
+    {"include":"common-combat-vital-change.json"},
+    {"method":"wait","params":{"sequence":[{"kind":"scene.dungeon_cleared"},{"kind":"scene.dungeon_exited","data":{"scene":"town_loading"}},{"kind":"scene.dungeon_returned","data":{"scene":"town"}}],"data":{"runId":{"$ref":"combatRun"},"character":{"$ref":"combatOwner"},"dungeonId":{"$ref":"combatDungeonId"}},"cursor":{"$ref":"vitalSequence"},"timeoutMs":{"$ref":"combatRunEndTimeoutMs"}},"assert":[{"path":"/matched","equals":true},{"path":"/events/0/data/clearMapIndex","equals":{"$response":"/events/1/data/clearMapIndex"}},{"path":"/events/0/data/clearMapIndex","equals":{"$response":"/events/2/data/clearMapIndex"}}]},
+    {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_run_id","/details/vitals"]},"assert":[{"path":"/values","equals":{"/scene":"town","/character":{"$ref":"combatOwner"}}}]}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {"method":"state","capture":{"batchRole":"/snapshot/character"}},
+    {"method":"panels.read","params":{"panels":[{"panel":"equipment","slots":["weapon"],"fields":["itemId","locked"]},{"panel":"inventory","match":{"occupancy":"occupied"},"fields":["itemId","count"]},{"panel":"avatar","fields":["itemId","equipped"]},{"panel":"skillbar","fields":["skillId","binding"]}]},"capture":{"batchCursor":"/cursor"},"assert":[
+      {"path":"/panels/0/panel","equals":"equipment"},{"path":"/panels/0/ok","equals":true},{"path":"/panels/0/snapshot/status","equals":"loaded"},{"path":"/panels/0/snapshot/character","equals":{"$ref":"batchRole"}},
+      {"path":"/panels/1/panel","equals":"inventory"},{"path":"/panels/1/snapshot/status","equals":"loaded"},{"path":"/panels/1/snapshot/character","equals":{"$ref":"batchRole"}},
+      {"path":"/panels/2/panel","equals":"avatar"},{"path":"/panels/2/snapshot/status","equals":"loaded"},{"path":"/panels/2/snapshot/character","equals":{"$ref":"batchRole"}},
+      {"path":"/panels/3/panel","equals":"skillbar"},{"path":"/panels/3/snapshot/status","equals":"loaded"},{"path":"/panels/3/snapshot/character","equals":{"$ref":"batchRole"}}
+    ]}
+  ]
+}

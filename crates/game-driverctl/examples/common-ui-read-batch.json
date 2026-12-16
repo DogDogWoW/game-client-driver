@@ -1,0 +1,12 @@
+{
+  "inputs": {"entryText":"消耗品"},
+  "steps": [
+    {"method":"ui.find","params":{"role":"combo_box"},"capture":{"batchCombo":"/0/id"}},
+    {"method":"ui.find","params":{"role":"input"},"capture":{"batchInput":"/0/id"}},
+    {"method":"ui.read.batch","params":{"nodes":[{"nodeId":{"$ref":"batchInput"}},{"nodeId":{"$ref":"batchCombo"},"entries":{"offset":1,"limit":1}},{"nodeId":{"$ref":"batchCombo"}}]},"assert":[
+      {"path":"/nodes/0/content/node/id","equals":{"$ref":"batchInput"}},
+      {"path":"/nodes/1/content/value/items/0/text","equals":{"$ref":"entryText"}},
+      {"path":"/nodes/2/content/node/id","equals":{"$ref":"batchCombo"}}
+    ]}
+  ]
+}

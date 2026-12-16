@@ -1,0 +1,32 @@
+{
+  "inputs": {
+    "wearCharacter":"Driver QA",
+    "wearEquipmentSlot":"weapon",
+    "wearBagSlot":"1",
+    "wornEquipmentBefore":100001,
+    "wornEquipmentAfter":100004,
+    "wornHatBefore":100005,
+    "wornHatAfter":100006,
+    "wearTimeoutMs":90000
+  },
+  "steps": [
+    {"method":"panels.read","params":{"sameFrame":true,"panels":[{"panel":"equipment","slots":[{"$ref":"wearEquipmentSlot"}],"fields":["itemId","equipped"]},{"panel":"inventory","slots":[{"$ref":"wearBagSlot"}],"fields":["itemId"]}]},"capture":{"wearEquipmentCursor":"/cursor"},"assert":[
+      {"path":"/sameFrame","equals":true},
+      {"path":"/panels/0/snapshot/character","equals":{"$ref":"wearCharacter"}},
+      {"path":"/panels/0/snapshot/slots/0/itemId","equals":{"$ref":"wornEquipmentBefore"}},
+      {"path":"/panels/0/snapshot/slots/0/equipped","equals":true},
+      {"path":"/panels/1/snapshot/slots/0/itemId","equals":{"$ref":"wornEquipmentAfter"}}
+    ]},
+    {"method":"panel.wait","params":{"panel":"avatar","character":{"$ref":"wearCharacter"},"matchSlots":{"worn:hat":{"itemId":{"$ref":"wornHatBefore"},"equipped":true},"bag:0":{"itemId":{"$ref":"wornHatAfter"},"occupancy":"occupied"}},"fields":["itemId","equipped"],"timeoutMs":0},"capture":{"wearAvatarCursor":"/snapshot/cursor"},"assert":[{"path":"/matched","equals":true}]},
+    {"method":"wait","params":{"cursor":{"$ref":"wearEquipmentCursor"},"timeoutMs":{"$ref":"wearTimeoutMs"},"data":{"character":{"$ref":"wearCharacter"},"slot":{"$ref":"wearEquipmentSlot"},"before":{"itemId":{"$ref":"wornEquipmentBefore"}},"after":{"itemId":{"$ref":"wornEquipmentAfter"}}},"sequence":[{"kind":"equipment.changed"},{"kind":"equipment.unequipped"},{"kind":"equipment.equipped"}]},"assert":[{"path":"/events/1/data/changeId","equals":{"$response":"/events/0/data/changeId"}},{"path":"/events/2/data/changeId","equals":{"$response":"/events/0/data/changeId"}}]},
+    {"method":"panels.read","params":{"sameFrame":true,"panels":[{"panel":"equipment","slots":[{"$ref":"wearEquipmentSlot"}],"fields":["itemId","equipped"]},{"panel":"inventory","slots":[{"$ref":"wearBagSlot"}],"fields":["itemId"]}]},"assert":[
+      {"path":"/sameFrame","equals":true},
+      {"path":"/panels/0/snapshot/character","equals":{"$ref":"wearCharacter"}},
+      {"path":"/panels/0/snapshot/slots/0/itemId","equals":{"$ref":"wornEquipmentAfter"}},
+      {"path":"/panels/0/snapshot/slots/0/equipped","equals":true},
+      {"path":"/panels/1/snapshot/slots/0/itemId","equals":{"$ref":"wornEquipmentBefore"}}
+    ]},
+    {"method":"wait","params":{"cursor":{"$ref":"wearAvatarCursor"},"timeoutMs":{"$ref":"wearTimeoutMs"},"data":{"character":{"$ref":"wearCharacter"},"slot":"worn:hat","before":{"itemId":{"$ref":"wornHatBefore"}},"after":{"itemId":{"$ref":"wornHatAfter"}}},"sequence":[{"kind":"avatar.slot_changed"},{"kind":"avatar.unequipped"},{"kind":"avatar.equipped"}]},"assert":[{"path":"/events/1/data/changeId","equals":{"$response":"/events/0/data/changeId"}},{"path":"/events/2/data/changeId","equals":{"$response":"/events/0/data/changeId"}}]},
+    {"method":"panel.wait","params":{"panel":"avatar","character":{"$ref":"wearCharacter"},"matchSlots":{"worn:hat":{"itemId":{"$ref":"wornHatAfter"},"equipped":true},"bag:0":{"itemId":{"$ref":"wornHatBefore"},"equipped":false}},"fields":["itemId","equipped"],"timeoutMs":5000},"assert":[{"path":"/matched","equals":true}]}
+  ]
+}

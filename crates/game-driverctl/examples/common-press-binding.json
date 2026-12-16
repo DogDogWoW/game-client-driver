@@ -1,0 +1,6 @@
+{
+  "inputs": {"bindingId":"I04","durationMs":80},
+  "steps": [
+    {"method":"act","params":{"action":{"kind":"press_binding","bindingId":{"$ref":"bindingId"},"durationMs":{"$ref":"durationMs"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/binding/actionId","equals":{"$ref":"bindingId"}},{"path":"/detail/keyPublished","equals":true},{"path":"/detail/released","equals":true},{"path":"/detail/releaseInterrupted","equals":false}]}
+  ]
+}

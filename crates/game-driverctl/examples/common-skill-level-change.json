@@ -1,0 +1,11 @@
+{
+  "inputs": {"skillId":258,"beforeLevel":2,"afterLevel":3},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":{"$ref":"skillId"}},"fields":["skillId","learnedLevel"]},"capture":{"beforeLevelCursor":"/cursor","levelSlot":"/slots/0/slot","levelCharacter":"/character"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0/learnedLevel","equals":{"$ref":"beforeLevel"}}]},
+    {"method":"ui.find","params":{"role":"skillbar"},"capture":{"levelBar":"/0/id"}},
+    {"method":"ui.find","params":{"role":"skill_slot","parent":{"$ref":"levelBar"},"entries":{"offset":0,"limit":16},"match":{"slot":{"$ref":"levelSlot"}}},"capture":{"levelNode":"/0/id"}},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"levelNode"}},"assert":[{"path":"/value/skillId","equals":{"$ref":"skillId"}},{"path":"/value/learnedLevel","equals":{"$ref":"beforeLevel"}}]},
+    {"method":"wait","params":{"kinds":["skill.learned_level_changed"],"data":{"character":{"$ref":"levelCharacter"},"skillId":{"$ref":"skillId"},"before":{"learnedLevel":{"$ref":"beforeLevel"}},"after":{"learnedLevel":{"$ref":"afterLevel"}}},"cursor":{"$ref":"beforeLevelCursor"},"timeoutMs":60000},"assert":[{"path":"/event/category","equals":"skill"}]},
+    {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":{"$ref":"skillId"}},"fields":["learnedLevel"]},"assert":[{"path":"/character","equals":{"$ref":"levelCharacter"}},{"path":"/slots/0/learnedLevel","equals":{"$ref":"afterLevel"}}]}
+  ]
+}

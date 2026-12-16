@@ -1,0 +1,16 @@
+{
+  "revision": 8,
+  "documents": {
+    "common/session": "docs/接口参考/公共/会话与身份.md",
+    "common/reads": "docs/接口参考/公共/状态与控件查询.md",
+    "common/events": "docs/接口参考/公共/事件订阅与等待.md",
+    "common/actions": "docs/接口参考/公共/动作提交与停止.md",
+    "common/cli": "docs/接口参考/公共/命令行参数.md",
+    "common/rust": "docs/接口参考/公共/驱动接口.md",
+    "dnf/actions": "docs/接口参考/客户端动作与参数.md",
+    "s9a5/client": "docs/版本适配/S9A5/接口清单.md",
+    "s5a3/client": "docs/版本适配/S5A3/接口清单.md",
+    "testing/mock": "docs/接口参考/模拟驱动.md",
+    "testing/signal-garden": "docs/接口参考/信号花园.md"
+  }
+}

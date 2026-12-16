@@ -1,0 +1,8 @@
+{
+  "inputs": {"roomFrom":76121,"roomTo":76123,"roomTimeoutMs":120000},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_id","/details/dungeon_run_id","/details/map_index","/details/dungeon_room_ready"]},"capture":{"roomCursor":"/cursor","roomOwner":"/values/~1character","roomDungeon":"/values/~1details~1dungeon_id","roomRun":"/values/~1details~1dungeon_run_id"},"assert":[{"path":"/values/~1scene","equals":"dungeon"},{"path":"/values/~1details~1map_index","equals":{"$ref":"roomFrom"}},{"path":"/values/~1details~1dungeon_room_ready","equals":true}]},
+    {"method":"wait","params":{"sequence":[{"kind":"scene.room_changed","data":{"before":{"mapIndex":{"$ref":"roomFrom"}},"after":{"mapIndex":{"$ref":"roomTo"}}}},{"kind":"scene.room_ready","data":{"mapIndex":{"$ref":"roomTo"}}}],"data":{"character":{"$ref":"roomOwner"},"dungeonId":{"$ref":"roomDungeon"},"runId":{"$ref":"roomRun"}},"cursor":{"$ref":"roomCursor"},"timeoutMs":{"$ref":"roomTimeoutMs"}},"capture":{"roomReadyCursor":"/cursor"},"assert":[{"path":"/matched","equals":true}]},
+    {"method":"state.read","params":{"paths":["/details/dungeon_run_id","/details/map_index","/details/dungeon_room_ready","/details/dungeon_room_cell","/position"]},"assert":[{"path":"/values/~1details~1dungeon_run_id","equals":{"$ref":"roomRun"}},{"path":"/values/~1details~1map_index","equals":{"$ref":"roomTo"}},{"path":"/values/~1details~1dungeon_room_ready","equals":true}]}
+  ]
+}

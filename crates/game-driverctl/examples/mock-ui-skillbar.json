@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"include":"common-ui-skillbar.json"},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"skillbar"},"entries":{"offset":2,"limit":2}},"assert":[{"path":"/value/items/0/occupancy","equals":"occupied"},{"path":"/value/items/0/hasBinding","equals":false},{"path":"/value/items/1/occupancy","equals":"empty"},{"path":"/value/nextOffset","equals":4}]},
+    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA Second"}}},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"skillNode"}},"expect_error":"stale_node"},
+    {"include":"common-ui-skillbar.json"}
+  ]
+}

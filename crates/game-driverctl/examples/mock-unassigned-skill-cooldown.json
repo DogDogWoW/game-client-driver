@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"extension","params":{"name":"mock.navigation","args":{"scene":"dungeon"}}},
+    {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":511},"fields":[]},"capture":{"skillBefore":"/cursor","skillOwner":"/character"},"assert":[{"path":"/slots","equals":[]}]},
+    {"method":"extension","params":{"name":"mock.learned_skills","args":{"skillId":511}},"assert":[{"path":"/skills/0/commandKeys","equals":[9,4]},{"path":"/skills/0/cooldownMs","equals":0},{"path":"/skills/0/cooldownReady","equals":true}]},
+    {"method":"extension","params":{"name":"mock.manual_cast","args":{"skillId":511}}},
+    {"method":"extension","params":{"name":"mock.learned_skills","args":{"skillId":511}},"assert":[{"path":"/skills/0/cooldownReady","equals":false}]},
+    {"method":"wait","params":{"cursor":{"$ref":"skillBefore"},"kinds":["skill.cooldown_ended"],"data":{"skillId":511,"character":{"$ref":"skillOwner"}},"timeoutMs":5000}},
+    {"method":"extension","params":{"name":"mock.learned_skills","args":{"skillId":511}},"assert":[{"path":"/skills/0/cooldownMs","equals":0},{"path":"/skills/0/cooldownReady","equals":true}]}
+  ]
+}

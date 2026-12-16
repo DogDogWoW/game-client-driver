@@ -1,0 +1,6 @@
+{
+  "inputs": {"character":"Driver QA","wornSlot":"weapon","bagSlot":"1","previousItem":100001,"nextItem":100004},
+  "steps": [
+    {"method":"panels.read","params":{"sameFrame":true,"panels":[{"panel":"equipment","slots":[{"$ref":"wornSlot"}],"fields":["itemId","equipped"]},{"panel":"inventory","slots":[{"$ref":"bagSlot"}],"fields":["itemId","count"]}]},"assert":[{"path":"/sameFrame","equals":true},{"path":"/panels/0/snapshot/character","equals":{"$ref":"character"}},{"path":"/panels/0/snapshot/slots/0/itemId","equals":{"$ref":"nextItem"}},{"path":"/panels/0/snapshot/slots/0/equipped","equals":true},{"path":"/panels/1/snapshot/slots/0/itemId","equals":{"$ref":"previousItem"}}]}
+  ]
+}

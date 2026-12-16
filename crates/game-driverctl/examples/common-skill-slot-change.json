@@ -1,0 +1,8 @@
+{
+  "inputs": {"slot":"0","oldSkillId":258,"newSkillId":null},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"skillbar","slots":[{"$ref":"slot"}],"fields":["skillId","page"]},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0/skillId","equals":{"$ref":"oldSkillId"}}],"capture":{"skillbarCursor":"/cursor","page":"/slots/0/page","owner":"/character"}},
+    {"method":"wait","params":{"kinds":["skill.slot_changed"],"data":{"slot":{"$ref":"slot"},"page":{"$ref":"page"},"character":{"$ref":"owner"},"before":{"skillId":{"$ref":"oldSkillId"}},"after":{"skillId":{"$ref":"newSkillId"}}},"cursor":{"$ref":"skillbarCursor"},"timeoutMs":120000}},
+    {"method":"panel.read","params":{"panel":"skillbar","slots":[{"$ref":"slot"}],"fields":["skillId","page"]},"assert":[{"path":"/character","equals":{"$ref":"owner"}},{"path":"/slots/0/page","equals":{"$ref":"page"}},{"path":"/slots/0/skillId","equals":{"$ref":"newSkillId"}}]}
+  ]
+}

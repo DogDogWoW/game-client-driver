@@ -1,0 +1,8 @@
+{
+  "inputs": {"fromSlot":"1","toSlot":"2","movedItemId":100004},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"fromSlot"},{"$ref":"toSlot"}],"fields":["itemId","locked","instanceId"]},"capture":{"owner":"/character","beforeMove":"/cursor","locked":"/slots/0/locked","instance":"/slots/0/instanceId"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0/slot","equals":{"$ref":"fromSlot"}},{"path":"/slots/0/itemId","equals":{"$ref":"movedItemId"}},{"path":"/slots/1/occupancy","equals":"empty"}]},
+    {"method":"wait","params":{"kinds":["inventory.equipment_relocated"],"cursor":{"$ref":"beforeMove"},"data":{"character":{"$ref":"owner"},"itemId":{"$ref":"movedItemId"},"from":{"slot":{"$ref":"fromSlot"}},"to":{"slot":{"$ref":"toSlot"}}},"timeoutMs":120000},"assert":[{"path":"/event/data/instanceId","equals":{"$ref":"instance"}}]},
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"fromSlot"},{"$ref":"toSlot"}],"fields":["itemId","locked","instanceId"]},"assert":[{"path":"/character","equals":{"$ref":"owner"}},{"path":"/slots/0/occupancy","equals":"empty"},{"path":"/slots/1/slot","equals":{"$ref":"toSlot"}},{"path":"/slots/1/itemId","equals":{"$ref":"movedItemId"}},{"path":"/slots/1/locked","equals":{"$ref":"locked"}},{"path":"/slots/1/instanceId","equals":{"$ref":"instance"}}]}
+  ]
+}

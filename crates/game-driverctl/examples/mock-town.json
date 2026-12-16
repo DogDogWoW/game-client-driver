@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {"method":"snapshot","assert":[{"path":"/scene","equals":"character_select"}]},
+    {"method":"action","params":{"action":{"kind":"select_character","name":"Driver QA"}},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"wait","params":{"kind":"scene.changed","timeoutMs":3000},"assert":[{"path":"/event/data/scene","equals":"town"}]},
+    {"method":"action","params":{"action":{"kind":"key","key":"inventory"}}},
+    {"method":"find","params":{"name":"消耗品"},"capture":{"tab":"/0/id"}},
+    {"method":"action","params":{"action":{"kind":"click","node":{"$ref":"tab"}}}},
+    {"method":"find","params":{"id":{"$ref":"tab"}},"assert":[{"path":"/0/selected","equals":true}]},
+    {"method":"action","params":{"action":{"kind":"move","direction":"right","durationMs":100}}},
+    {"method":"snapshot","assert":[{"path":"/position/x","equals":10.0}]},
+    {"method":"action","params":{"action":{"kind":"cast","slot":1}}},
+    {"method":"wait","params":{"kind":"skill.started","timeoutMs":3000},"assert":[{"path":"/event/data/slot","equals":1}]}
+  ]
+}

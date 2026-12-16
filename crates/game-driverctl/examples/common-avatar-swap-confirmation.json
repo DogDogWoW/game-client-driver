@@ -1,0 +1,6 @@
+{
+  "inputs": {"character":"Driver QA","previousHat":100005,"nextHat":100006,"swapTimeoutMs":120000},
+  "steps": [
+    {"method":"panel.wait","params":{"panel":"avatar","character":{"$ref":"character"},"matchSlots":{"worn:hat":{"itemId":{"$ref":"nextHat"},"equipped":true},"bag:0":{"itemId":{"$ref":"previousHat"},"equipped":false}},"fields":["itemId","equipped"],"timeoutMs":{"$ref":"swapTimeoutMs"}},"assert":[{"path":"/matched","equals":true},{"path":"/snapshot/character","equals":{"$ref":"character"}}]}
+  ]
+}

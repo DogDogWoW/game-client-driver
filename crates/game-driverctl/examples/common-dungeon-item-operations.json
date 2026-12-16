@@ -1,0 +1,11 @@
+{
+  "inputs": {"consumableSlot":"0","consumableId":100003,"countBeforeUse":3,"countAfterUse":2,"countAfterPickup":3,"itemTimeoutMs":90000},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/character","/scene","/details/dungeon_run_id"]},"capture":{"itemOperationCharacter":"/values/~1character","itemOperationRun":"/values/~1details~1dungeon_run_id"},"assert":[{"path":"/values/~1scene","equals":"dungeon"}]},
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"consumableSlot"}],"fields":["itemId","count"]},"capture":{"itemOperationCursor":"/cursor"},"assert":[{"path":"/character","equals":{"$ref":"itemOperationCharacter"}},{"path":"/slots/0/itemId","equals":{"$ref":"consumableId"}},{"path":"/slots/0/count","equals":{"$ref":"countBeforeUse"}}]},
+    {"method":"wait","params":{"cursor":{"$ref":"itemOperationCursor"},"timeoutMs":{"$ref":"itemTimeoutMs"},"kinds":["inventory.use_confirmed"],"data":{"character":{"$ref":"itemOperationCharacter"},"scene":"dungeon","runId":{"$ref":"itemOperationRun"}}},"capture":{"itemUseCursor":"/event/eventSeq"}},
+    {"method":"panel.wait","params":{"panel":"inventory","slots":[{"$ref":"consumableSlot"}],"fields":["itemId","count"],"character":{"$ref":"itemOperationCharacter"},"match":{"itemId":{"$ref":"consumableId"},"count":{"$ref":"countAfterUse"}},"timeoutMs":5000},"assert":[{"path":"/matched","equals":true}]},
+    {"method":"wait","params":{"cursor":{"$ref":"itemUseCursor"},"timeoutMs":{"$ref":"itemTimeoutMs"},"kinds":["inventory.pickup_confirmed"],"data":{"character":{"$ref":"itemOperationCharacter"},"scene":"dungeon","runId":{"$ref":"itemOperationRun"}}}},
+    {"method":"panel.wait","params":{"panel":"inventory","slots":[{"$ref":"consumableSlot"}],"fields":["itemId","count"],"character":{"$ref":"itemOperationCharacter"},"match":{"itemId":{"$ref":"consumableId"},"count":{"$ref":"countAfterPickup"}},"timeoutMs":5000},"assert":[{"path":"/matched","equals":true}]}
+  ]
+}

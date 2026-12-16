@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {"method":"panel.read","params":{"panel":"equipment"},"assert":[{"path":"/status","equals":"not_loaded"},{"path":"/slots","equals":[]}]},
+    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"panel.read","params":{"panel":"equipment","slots":["weapon"],"fields":["itemId","locked"]},"capture":{"equipCursor":"/cursor"},"assert":[{"path":"/slots","equals":[{"slot":"weapon","occupancy":"occupied","itemId":100001,"locked":true}]}]},
+    {"method":"panel.read","params":{"panel":"inventory","slots":["0","2"],"fields":[]},"assert":[{"path":"/slots","equals":[{"slot":"0","occupancy":"occupied"},{"slot":"2","occupancy":"empty"}]}]},
+    {"method":"panel.read","params":{"panel":"avatar","slots":["worn:hat"],"fields":["equipped","itemId"]},"capture":{"avatarCursor":"/cursor"},"assert":[{"path":"/slots/0/equipped","equals":true},{"path":"/slots/0/itemId","equals":100005}]},
+    {"method":"extension","params":{"name":"mock.equip","args":{"inventorySlot":"1","equipmentSlot":"weapon"}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"wait","params":{"categories":["equipment"],"data":{"slot":"weapon","after":{"itemId":100004}},"cursor":{"$ref":"equipCursor"},"timeoutMs":3000},"capture":{"changeId":"/event/data/changeId","equipmentEvent":"/event/eventSeq"},"assert":[{"path":"/event/kind","equals":"equipment.changed"},{"path":"/event/data/before/itemId","equals":100001},{"path":"/event/data/changed","equals":["itemId","instanceId","locked"]}]},
+    {"method":"wait","params":{"kinds":["inventory.slot_changed"],"data":{"slot":"1","changeId":{"$ref":"changeId"}},"cursor":{"$ref":"equipmentEvent"},"timeoutMs":3000},"assert":[{"path":"/event/data/after/itemId","equals":100001}]},
+    {"method":"wait","params":{"kinds":["equipment.equipped"],"data":{"slot":"weapon","changeId":{"$ref":"changeId"}},"cursor":{"$ref":"equipmentEvent"},"timeoutMs":3000},"assert":[{"path":"/event/data/before/itemId","equals":100001},{"path":"/event/data/after/itemId","equals":100004}]},
+    {"method":"panel.read","params":{"panel":"equipment","slots":["weapon"],"fields":["itemId","locked"]},"assert":[{"path":"/slots/0/itemId","equals":100004},{"path":"/slots/0/locked","equals":false}]},
+    {"method":"extension","params":{"name":"mock.equip_avatar","args":{}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"wait","params":{"categories":["avatar"],"data":{"slot":"worn:hat","after":{"itemId":100006}},"cursor":{"$ref":"avatarCursor"},"timeoutMs":3000},"capture":{"avatarChangeId":"/event/data/changeId","avatarEvent":"/event/eventSeq"},"assert":[{"path":"/event/kind","equals":"avatar.slot_changed"},{"path":"/event/data/before/itemId","equals":100005}]},
+    {"method":"wait","params":{"kinds":["avatar.unequipped"],"data":{"slot":"worn:hat","changeId":{"$ref":"avatarChangeId"}},"cursor":{"$ref":"avatarEvent"},"timeoutMs":3000},"capture":{"avatarUnequipped":"/event/eventSeq"},"assert":[{"path":"/event/data/before/itemId","equals":100005}]},
+    {"method":"wait","params":{"kinds":["avatar.equipped"],"data":{"slot":"worn:hat","changeId":{"$ref":"avatarChangeId"}},"cursor":{"$ref":"avatarUnequipped"},"timeoutMs":3000},"assert":[{"path":"/event/data/after/itemId","equals":100006}]},
+    {"method":"wait","params":{"kinds":["avatar.slot_changed"],"data":{"slot":"bag:0","changeId":{"$ref":"avatarChangeId"}},"cursor":{"$ref":"avatarEvent"},"timeoutMs":3000},"assert":[{"path":"/event/data/after/itemId","equals":100005}]},
+    {"method":"panel.read","params":{"panel":"avatar","slots":["worn:hat","bag:0"],"fields":["equipped","itemId"]},"assert":[{"path":"/slots/0/itemId","equals":100006},{"path":"/slots/0/equipped","equals":true},{"path":"/slots/1/itemId","equals":100005},{"path":"/slots/1/equipped","equals":false}]},
+    {"method":"panel.read","params":{"panel":"skillbar","slots":["0","2","3"],"fields":["skillId","binding","hasBinding","ready"]},"capture":{"skillCursor":"/cursor"},"assert":[{"path":"/slots/0/skillId","equals":258},{"path":"/slots/0/binding","equals":"A"},{"path":"/slots/0/hasBinding","equals":true},{"path":"/slots/0/ready","equals":true},{"path":"/slots/1/occupancy","equals":"occupied"},{"path":"/slots/1/hasBinding","equals":false},{"path":"/slots/2/occupancy","equals":"empty"}]},
+    {"method":"act","params":{"action":{"kind":"cast","slot":3}},"expect_error":"ACTION_REJECTED"},
+    {"method":"act","params":{"action":{"kind":"cast","slot":0}}},
+    {"method":"wait","params":{"kinds":["skill.cooldown_started"],"data":{"slot":"0","skillId":258},"cursor":{"$ref":"skillCursor"},"timeoutMs":3000},"capture":{"cooldownStarted":"/event/eventSeq"},"assert":[{"path":"/event/category","equals":"skill"}]},
+    {"method":"wait","params":{"kinds":["skill.cooldown_ended"],"data":{"slot":"0","skillId":258},"cursor":{"$ref":"cooldownStarted"},"timeoutMs":3000},"assert":[{"path":"/event/category","equals":"skill"}]},
+    {"method":"panel.read","params":{"panel":"skillbar","slots":["0","3"],"fields":["ready","cooldownMs","cooldownReady"]},"assert":[{"path":"/slots/0/ready","equals":true},{"path":"/slots/0/cooldownMs","equals":0},{"path":"/slots/0/cooldownReady","equals":true},{"path":"/slots/1/cooldownReady","equals":null}]}
+  ]
+}

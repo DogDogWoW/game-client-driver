@@ -1,0 +1,11 @@
+{
+  "inputs": {"listName":"测试多选列表","firstIndex":0,"secondIndex":2},
+  "steps": [
+    {"method":"ui.find","params":{"role":"list","name":{"$ref":"listName"},"enabled":true},"capture":{"multiList":"/0/id"}},
+    {"method":"act","params":{"action":{"kind":"set_entry_selected","node":{"$ref":"multiList"},"index":{"$ref":"firstIndex"},"selected":true}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/selected","equals":true}]},
+    {"method":"act","params":{"action":{"kind":"set_entry_selected","node":{"$ref":"multiList"},"index":{"$ref":"secondIndex"},"selected":true}},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"multiList"},"entries":{"offset":{"$ref":"firstIndex"},"limit":1}},"assert":[{"path":"/value/selectedCount","equals":2},{"path":"/value/items/0/selected","equals":true}]},
+    {"method":"act","params":{"action":{"kind":"set_entry_selected","node":{"$ref":"multiList"},"index":{"$ref":"firstIndex"},"selected":false}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/selected","equals":false}]},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"multiList"},"entries":{"offset":{"$ref":"secondIndex"},"limit":1}},"assert":[{"path":"/value/selectedCount","equals":1},{"path":"/value/items/0/selected","equals":true}]}
+  ]
+}

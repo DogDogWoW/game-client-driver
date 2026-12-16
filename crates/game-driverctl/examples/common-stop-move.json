@@ -1,0 +1,9 @@
+{
+  "inputs": {"stopMoveDirection":"right","stopMoveDurationMs":2000},
+  "steps": [
+    {"method":"act","params":{"waitFor":"accepted","action":{"kind":"move","direction":{"$ref":"stopMoveDirection"},"durationMs":{"$ref":"stopMoveDurationMs"}}},"capture":{"stopMoveTarget":"/actionId","stopMoveCursor":"/cursor"},"assert":[{"path":"/status","equals":"accepted"}]},
+    {"method":"act","params":{"action":{"kind":"stop_move","targetActionId":{"$ref":"stopMoveTarget"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/targetActionId","equals":{"$ref":"stopMoveTarget"}}]},
+    {"method":"wait","params":{"cursor":{"$ref":"stopMoveCursor"},"kinds":["action.observed","action.dispatched","action.rejected","action.failed"],"data":{"actionId":{"$ref":"stopMoveTarget"}},"timeoutMs":5000},"assert":[{"path":"/event/data/detail/released","equals":true},{"path":"/event/data/detail/stopRequested","equals":true}]},
+    {"method":"action.status","params":{"actionId":{"$ref":"stopMoveTarget"}},"assert":[{"path":"/detail/released","equals":true},{"path":"/detail/stopRequested","equals":true}]}
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "inputs": {"slot":0,"skillId":258},
+  "steps": [
+    {"method":"state","capture":{"panelCharacter":"/snapshot/character"}},
+    {"method":"act","params":{"action":{"kind":"cast","slot":{"$ref":"slot"}}}},
+    {"method":"panel.wait","params":{"panel":"skillbar","character":{"$ref":"panelCharacter"},"match":{"skillId":{"$ref":"skillId"},"cooldownReady":true},"fields":["skillId","cooldownMs","cooldownReady"],"timeoutMs":15000},"assert":[{"path":"/matched","equals":true},{"path":"/snapshot/slots/0/skillId","equals":{"$ref":"skillId"}},{"path":"/snapshot/slots/0/cooldownMs","equals":0}]}
+  ]
+}

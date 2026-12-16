@@ -1,0 +1,6 @@
+{
+  "inputs": {"stateCharacter":"Driver QA","stateScene":"town"},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/character","/scene","/details/field_not_available"]},"assert":[{"path":"/values","equals":{"/character":{"$ref":"stateCharacter"},"/scene":{"$ref":"stateScene"}}},{"path":"/values/~1character","equals":{"$ref":"stateCharacter"}}]}
+  ]
+}

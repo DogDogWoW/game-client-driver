@@ -1,0 +1,130 @@
+{
+  "steps": [
+    {
+      "method": "state",
+      "assert": [
+        {"path":"/snapshot/scene","equals":"dungeon"},
+        {"path":"/snapshot/details/dungeon_entry/dungeonId","equals":100003327},
+        {"path":"/snapshot/details/map_index","equals":100008879}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/logged_popups/2555","equals":true,"timeoutMs":12000}
+    },
+    {
+      "method": "act",
+      "params": {"action":{"kind":"key","key":"ESC"}},
+      "assert": [
+        {"path":"/detail/keyPublished","equals":true},
+        {"path":"/detail/released","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/logged_popups/1817","equals":true,"timeoutMs":12000}
+    },
+    {
+      "method": "act",
+      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "assert": [
+        {"path":"/detail/keyPublished","equals":true},
+        {"path":"/detail/released","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/cinematic/id","equals":16500,"timeoutMs":12000},
+      "assert": [
+        {"path":"/snapshot/details/logged_popups/2555","equals":false},
+        {"path":"/snapshot/details/cinematic/active","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/cinematic/dialogueStep","equals":1,"timeoutMs":12000},
+      "assert": [
+        {"path":"/snapshot/details/cinematic/dialogueOpen","equals":true}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "assert": [
+        {"path":"/detail/keyPublished","equals":true},
+        {"path":"/detail/released","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/cinematic/dialogueStep","equals":2,"timeoutMs":12000},
+      "assert": [
+        {"path":"/snapshot/details/cinematic/dialogueOpen","equals":true}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "assert": [
+        {"path":"/detail/keyPublished","equals":true},
+        {"path":"/detail/released","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/cinematic/dialogueStep","equals":3,"timeoutMs":12000},
+      "assert": [
+        {"path":"/snapshot/details/cinematic/dialogueOpen","equals":true}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "assert": [
+        {"path":"/detail/keyPublished","equals":true},
+        {"path":"/detail/released","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/cinematic/dialogueStep","equals":4,"timeoutMs":12000},
+      "assert": [
+        {"path":"/snapshot/details/cinematic/dialogueOpen","equals":true}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "assert": [
+        {"path":"/detail/keyPublished","equals":true},
+        {"path":"/detail/released","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/cinematic/dialogueStep","equals":5,"timeoutMs":12000},
+      "assert": [
+        {"path":"/snapshot/details/cinematic/dialogueOpen","equals":true}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "assert": [
+        {"path":"/detail/keyPublished","equals":true},
+        {"path":"/detail/released","equals":true}
+      ]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path":"/snapshot/details/cinematic/active","equals":false,"timeoutMs":12000},
+      "assert": [
+        {"path":"/snapshot/details/cinematic/id","equals":16500},
+        {"path":"/snapshot/details/cinematic/dialogueOpen","equals":false},
+        {"path":"/snapshot/details/client_window/onScreen","equals":true},
+        {"path":"/snapshot/details/client_window/foreground","equals":false},
+        {"path":"/snapshot/details/audio/status","equals":"muted"}
+      ]
+    }
+  ]
+}

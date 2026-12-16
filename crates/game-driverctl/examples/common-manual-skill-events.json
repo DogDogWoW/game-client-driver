@@ -1,0 +1,9 @@
+{
+  "inputs": {"manualSkillId":511,"manualSkillPage":0},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":{"$ref":"manualSkillId"}},"fields":[]},"capture":{"manualSkillCursor":"/cursor","manualSkillOwner":"/character"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots","equals":[]}]},
+    {"method":"wait","params":{"cursor":{"$ref":"manualSkillCursor"},"kinds":["skill.cast"],"data":{"character":{"$ref":"manualSkillOwner"},"skillId":{"$ref":"manualSkillId"},"page":{"$ref":"manualSkillPage"}},"timeoutMs":90000},"capture":{"manualCastSeq":"/event/eventSeq"}},
+    {"method":"wait","params":{"cursor":{"$ref":"manualCastSeq"},"kinds":["skill.cooldown_started"],"data":{"character":{"$ref":"manualSkillOwner"},"skillId":{"$ref":"manualSkillId"}},"timeoutMs":8000},"capture":{"manualCooldownSeq":"/event/eventSeq"}},
+    {"method":"wait","params":{"cursor":{"$ref":"manualCooldownSeq"},"kinds":["skill.cooldown_ended"],"data":{"character":{"$ref":"manualSkillOwner"},"skillId":{"$ref":"manualSkillId"}},"timeoutMs":120000},"assert":[{"path":"/event/data/cooldownMs","equals":0}]}
+  ]
+}

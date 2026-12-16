@@ -1,0 +1,8 @@
+{
+  "inputs": {"itemId":100004,"itemSlot":"1","skillId":258,"skillSlot":"0"},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"itemSlot"}],"match":{"itemId":{"$ref":"itemId"},"locked":false},"fields":[]},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots","equals":[{"slot":{"$ref":"itemSlot"},"occupancy":"occupied"}]}]},
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"itemSlot"}],"match":{"itemId":{"$ref":"itemId"},"locked":null},"fields":[]},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots","equals":[]}]},
+    {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":{"$ref":"skillId"}},"fields":[]},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots","equals":[{"slot":{"$ref":"skillSlot"},"occupancy":"occupied"}]}]}
+  ]
+}

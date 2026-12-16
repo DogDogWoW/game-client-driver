@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"include":"common-panel-reads.json"},
+    {"include":"common-press-binding.json"},
+    {"include":"common-press-key.json"},
+    {"method":"extension","params":{"name":"mock.open_edit","args":{}}},
+    {"include":"common-edit-text.json"},
+    {"method":"extension","params":{"name":"mock.open_combo","args":{}}},
+    {"include":"common-select-entry.json"},
+    {"method":"extension","params":{"name":"mock.open_settings","args":{}}},
+    {"include":"common-set-controls.json"},
+    {"include":"common-cast-by-id.json"},
+    {"method":"close","assert":[{"path":"/status","equals":"observed"}]}
+  ]
+}

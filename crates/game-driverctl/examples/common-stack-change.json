@@ -1,0 +1,8 @@
+{
+  "inputs": {"stackSlot":"0","stackItem":100003,"stackBefore":3,"stackAfter":2},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"stackSlot"}],"fields":["itemId","count"]},"capture":{"stackCursor":"/cursor","stackCharacter":"/character"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0/occupancy","equals":"occupied"},{"path":"/slots/0/itemId","equals":{"$ref":"stackItem"}},{"path":"/slots/0/count","equals":{"$ref":"stackBefore"}}]},
+    {"method":"wait","params":{"cursor":{"$ref":"stackCursor"},"categories":["inventory"],"kinds":["inventory.slot_changed"],"data":{"character":{"$ref":"stackCharacter"},"slot":{"$ref":"stackSlot"},"before":{"itemId":{"$ref":"stackItem"},"count":{"$ref":"stackBefore"}},"after":{"itemId":{"$ref":"stackItem"},"count":{"$ref":"stackAfter"}}},"timeoutMs":90000},"assert":[{"path":"/event/data/changed","equals":["count"]},{"path":"/event/data/after/occupancy","equals":"occupied"}]},
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"stackSlot"}],"fields":["itemId","count"]},"assert":[{"path":"/character","equals":{"$ref":"stackCharacter"}},{"path":"/slots/0/itemId","equals":{"$ref":"stackItem"}},{"path":"/slots/0/count","equals":{"$ref":"stackAfter"}}]}
+  ]
+}

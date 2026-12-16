@@ -1,0 +1,6 @@
+{
+  "inputs": {"waitCharacter":"Driver QA","waitScene":"dungeon","waitDungeon":200,"waitRoom":900},
+  "steps": [
+    {"method":"state.wait","params":{"match":{"/character":{"$ref":"waitCharacter"},"/scene":{"$ref":"waitScene"},"/details/dungeon_id":{"$ref":"waitDungeon"},"/details/map_index":{"$ref":"waitRoom"}},"paths":["/position/x"],"timeoutMs":5000},"assert":[{"path":"/matched","equals":true},{"path":"/values/~1details~1map_index","equals":{"$ref":"waitRoom"}}]}
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "inputs": {"stackSlot":"0","stackItem":100003,"stackCount":3,"stackPageOffset":0,"emptySlot":"2","emptyPageOffset":0},
+  "steps": [
+    {"method":"ui.find","params":{"role":"inventory"},"capture":{"inventoryModel":"/0/id"}},
+    {"method":"ui.find","params":{"parent":{"$ref":"inventoryModel"},"role":"inventory_slot","entries":{"offset":{"$ref":"stackPageOffset"},"limit":32},"paths":["/slot","/value/container","/value/category","/value/count","/node/visible"],"match":{"slot":{"$ref":"stackSlot"},"value":{"occupancy":"occupied","itemId":{"$ref":"stackItem"}}}},"capture":{"stackNode":"/0/node/id"},"assert":[{"path":"/0/values","equals":{"/slot":{"$ref":"stackSlot"},"/value/container":"main","/value/category":"consumable","/value/count":{"$ref":"stackCount"},"/node/visible":null}}]},
+    {"method":"ui.find","params":{"parent":{"$ref":"inventoryModel"},"role":"inventory_slot","entries":{"offset":{"$ref":"emptyPageOffset"},"limit":32},"match":{"slot":{"$ref":"emptySlot"},"value":{"occupancy":"empty"}},"paths":["/value/itemId","/value/count"]},"assert":[{"path":"/0/values","equals":{"/value/itemId":null,"/value/count":null}}]}
+  ]
+}

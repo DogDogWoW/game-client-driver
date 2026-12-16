@@ -1,0 +1,10 @@
+{
+  "inputs": {"petItemId":400951001,"petArtifactSlot":"pet_artifact_red","petArtifactItemId":null,"petArtifactOccupancy":"empty"},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"equipment","slots":["pet"],"fields":["itemId","part","equipped"]},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0","equals":{"slot":"pet","part":"pet","occupancy":"occupied","itemId":{"$ref":"petItemId"},"equipped":true}}]},
+    {"method":"panel.read","params":{"panel":"equipment","slots":[{"$ref":"petArtifactSlot"}],"fields":["itemId","part"]},"assert":[{"path":"/slots/0/part","equals":{"$ref":"petArtifactSlot"}},{"path":"/slots/0/occupancy","equals":{"$ref":"petArtifactOccupancy"}},{"path":"/slots/0/itemId","equals":{"$ref":"petArtifactItemId"}}]},
+    {"method":"ui.find","params":{"role":"equipment"},"capture":{"petEquipmentPanel":"/0/id"}},
+    {"method":"ui.find","params":{"parent":{"$ref":"petEquipmentPanel"},"role":"equipment_slot","entries":{"offset":0,"limit":32},"match":{"slot":"pet"}},"capture":{"petEquipmentNode":"/0/id"}},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"petEquipmentNode"},"paths":["/slot","/value/itemId","/value/equipped"]},"assert":[{"path":"/values/~1slot","equals":"pet"},{"path":"/values/~1value~1itemId","equals":{"$ref":"petItemId"}},{"path":"/values/~1value~1equipped","equals":true}]}
+  ]
+}

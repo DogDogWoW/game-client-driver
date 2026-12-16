@@ -1,0 +1,6 @@
+{
+  "inputs": {"engineKeyIndex":1,"durationMs":80},
+  "steps": [
+    {"method":"act","params":{"action":{"kind":"press_key","engineKeyIndex":{"$ref":"engineKeyIndex"},"durationMs":{"$ref":"durationMs"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/engineKeyIndex","equals":{"$ref":"engineKeyIndex"}},{"path":"/detail/keyPublished","equals":true},{"path":"/detail/released","equals":true},{"path":"/detail/releaseInterrupted","equals":false}]}
+  ]
+}

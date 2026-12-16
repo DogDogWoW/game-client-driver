@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {"method":"state","assert":[{"path":"/snapshot/scene","equals":"town"}]},
+    {"method":"panel.read","params":{"panel":"equipment","fields":["itemId","part","locked"]},"assert":[{"path":"/status","equals":"loaded"}]},
+    {"method":"panel.read","params":{"panel":"inventory","fields":["itemId","container","count"]},"assert":[{"path":"/status","equals":"loaded"}]},
+    {"method":"panel.read","params":{"panel":"avatar","fields":["itemId","part","equipped"]},"assert":[{"path":"/status","equals":"loaded"}]},
+    {"method":"panel.read","params":{"panel":"skillbar","fields":["skillId","page","binding","ready","cooldownMs"]},"assert":[{"path":"/status","equals":"loaded"}]},
+    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":true}}},
+    {"method":"ui.find","params":{"name":"背包","role":"window","visible":true},"capture":{"inventory":"/0/id"}},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"inventory"}},"assert":[{"path":"/node/id","equals":{"$ref":"inventory"}}]},
+    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":false}}}
+  ]
+}

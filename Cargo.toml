@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+automation-core = { path = "crates/automation-core" }
+driver-dnf = { path = "crates/driver-dnf" }
+driver-api = { path = "crates/driver-api" }
+automation-runtime = { path = "crates/automation-runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["full"] }
+windows-sys = "0.61"

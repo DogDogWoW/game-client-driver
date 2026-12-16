@@ -1,0 +1,20 @@
+[package]
+license.workspace = true
+name = "automation-runtime"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+driver-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+
+[features]
+default = ["windows-pipe"]
+windows-pipe = []
+
+[dev-dependencies]
+driver-dnf.workspace = true

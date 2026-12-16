@@ -1,0 +1,8 @@
+{
+  "inputs": {"resource":"hp","beforeValue":1200,"afterValue":700,"expectedVitals":{"hp":{"current":700,"max":1200},"mp":{"current":500,"max":500}}},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_id","/details/dungeon_run_id"]},"capture":{"vitalCursor":"/cursor","actor":"/values/~1character","dungeon":"/values/~1details~1dungeon_id","vitalRun":"/values/~1details~1dungeon_run_id"},"assert":[{"path":"/values/~1scene","equals":"dungeon"}]},
+    {"method":"wait","params":{"kinds":["actor.vital_changed"],"cursor":{"$ref":"vitalCursor"},"data":{"character":{"$ref":"actor"},"dungeonId":{"$ref":"dungeon"},"runId":{"$ref":"vitalRun"},"resource":{"$ref":"resource"},"before":{"current":{"$ref":"beforeValue"}},"after":{"current":{"$ref":"afterValue"}}},"timeoutMs":60000},"capture":{"vitalSequence":"/event/eventSeq"},"assert":[{"path":"/event/category","equals":"actor"}]},
+    {"method":"state.wait","params":{"match":{"/scene":"dungeon","/character":{"$ref":"actor"},"/details/dungeon_run_id":{"$ref":"vitalRun"},"/details/vitals":{"$ref":"expectedVitals"}},"timeoutMs":1500},"assert":[{"path":"/matched","equals":true}]}
+  ]
+}

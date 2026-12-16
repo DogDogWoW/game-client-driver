@@ -1,0 +1,33 @@
+{
+  "inputs": {
+    "characterName": "示例冒险家",
+    "dungeonId": 0
+  },
+  "steps": [
+    {
+      "method": "info",
+      "assert": [
+        {"path": "/driver", "equals": "s9a5"},
+        {"path": "/build", "equals": "REPLACE_WITH_EXPECTED_BUILD"}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action": {"kind": "select_character", "name": {"$ref": "characterName"}}},
+      "assert": [{"path": "/status", "equals": "dispatched"}]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/scene", "equals": "dungeon", "timeoutMs": 60000},
+      "assert": [{"path": "/snapshot/details/dungeon_entry/dungeonId", "equals": {"$ref": "dungeonId"}}]
+    },
+    {
+      "method": "state",
+      "assert": [
+        {"path": "/snapshot/details/client_window/onScreen", "equals": true},
+        {"path": "/snapshot/details/client_window/foreground", "equals": false},
+        {"path": "/snapshot/details/audio/status", "equals": "muted"}
+      ]
+    }
+  ]
+}

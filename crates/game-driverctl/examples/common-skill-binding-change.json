@@ -1,0 +1,8 @@
+{
+  "inputs": {"slot":"0","oldBinding":"A","newBinding":null,"newHasBinding":false},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"skillbar","slots":[{"$ref":"slot"}],"fields":["skillId","binding","hasBinding"]},"assert":[{"path":"/slots/0/binding","equals":{"$ref":"oldBinding"}},{"path":"/slots/0/hasBinding","equals":true}],"capture":{"bindingCursor":"/cursor","bindingOwner":"/character","equippedSkill":"/slots/0/skillId"}},
+    {"method":"wait","params":{"kinds":["skill.binding_changed"],"data":{"character":{"$ref":"bindingOwner"},"slot":{"$ref":"slot"},"before":{"binding":{"$ref":"oldBinding"}},"after":{"binding":{"$ref":"newBinding"},"hasBinding":{"$ref":"newHasBinding"}}},"cursor":{"$ref":"bindingCursor"},"timeoutMs":120000},"assert":[{"path":"/event/category","equals":"skill"}]},
+    {"method":"panel.read","params":{"panel":"skillbar","slots":[{"$ref":"slot"}],"fields":["skillId","binding","hasBinding"]},"assert":[{"path":"/character","equals":{"$ref":"bindingOwner"}},{"path":"/slots/0/skillId","equals":{"$ref":"equippedSkill"}},{"path":"/slots/0/binding","equals":{"$ref":"newBinding"}},{"path":"/slots/0/hasBinding","equals":{"$ref":"newHasBinding"}}]}
+  ]
+}

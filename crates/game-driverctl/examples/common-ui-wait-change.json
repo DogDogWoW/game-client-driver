@@ -1,0 +1,9 @@
+{
+  "inputs": {"checkboxText":"启用选项"},
+  "steps": [
+    {"method":"ui.find","params":{"role":"button","name":{"$ref":"checkboxText"},"match":{"checked":false}},"capture":{"changeCheckbox":"/0/id"}},
+    {"method":"act","params":{"action":{"kind":"set_checked","node":{"$ref":"changeCheckbox"},"checked":true}}},
+    {"method":"ui.wait_change","params":{"nodeId":{"$ref":"changeCheckbox"},"path":"/checked","before":false,"timeoutMs":1000},"assert":[{"path":"/changed","equals":true},{"path":"/after","equals":true}]},
+    {"method":"ui.wait_change","params":{"nodeId":{"$ref":"changeCheckbox"},"path":"/checked","before":true,"timeoutMs":0},"assert":[{"path":"/changed","equals":false},{"path":"/after","equals":true}]}
+  ]
+}

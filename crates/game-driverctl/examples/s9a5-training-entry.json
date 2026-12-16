@@ -1,0 +1,42 @@
+{
+  "inputs": {
+    "startX": 1808.0,
+    "startY": 186.0,
+    "stepDownMs": 450,
+    "stepUpMs": 1950
+  },
+  "steps": [
+    {
+      "method": "state",
+      "assert": [
+        {"path": "/snapshot/scene", "equals": "town"},
+        {"path": "/snapshot/position/x", "equals": {"$ref": "startX"}},
+        {"path": "/snapshot/position/y", "equals": {"$ref": "startY"}}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action": {"kind": "move", "direction": "down", "durationMs": {"$ref": "stepDownMs"}}},
+      "assert": [
+        {"path": "/detail/released", "equals": true},
+        {"path": "/detail/releaseInterrupted", "equals": false}
+      ]
+    },
+    {
+      "method": "act",
+      "params": {"action": {"kind": "move", "direction": "up", "durationMs": {"$ref": "stepUpMs"}}},
+      "assert": [{"path": "/detail/released", "equals": true}]
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/details/map_index", "equals": 36250, "timeoutMs": 15000},
+      "assert": [
+        {"path": "/snapshot/scene", "equals": "dungeon"},
+        {"path": "/snapshot/details/dungeon_entry/dungeonId", "equals": 5000},
+        {"path": "/snapshot/details/client_window/onScreen", "equals": true},
+        {"path": "/snapshot/details/client_window/foreground", "equals": false},
+        {"path": "/snapshot/details/audio/status", "equals": "muted"}
+      ]
+    }
+  ]
+}

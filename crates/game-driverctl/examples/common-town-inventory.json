@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {"method":"state","assert":[{"path":"/snapshot/scene","equals":"town"}]},
+    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":true}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/open","equals":true}]},
+    {"method":"ui.find","params":{"name":"背包","role":"window","visible":true},"capture":{"inventory":"/0/id"}},
+    {"method":"ui.tree","params":{"parent":{"$ref":"inventory"}},"select":{"path":"/selected","equals":false},"capture":{"tab":"/id"}},
+    {"method":"act","params":{"action":{"kind":"click","node":{"$ref":"tab"}}},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"ui.find","params":{"id":{"$ref":"tab"},"selected":true},"assert":[{"path":"/0/id","equals":{"$ref":"tab"}}]},
+    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":false}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/open","equals":false}]},
+    {"method":"ui.find","params":{"id":{"$ref":"inventory"}},"assert":[{"path":"","equals":[]}]}
+  ]
+}

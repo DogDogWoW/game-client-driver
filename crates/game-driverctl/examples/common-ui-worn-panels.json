@@ -1,0 +1,11 @@
+{
+  "inputs": {"weaponId":100001,"weaponLocked":true,"wornHatId":100005,"bagHatId":100006},
+  "steps": [
+    {"method":"ui.find","params":{"role":"equipment"},"capture":{"equipmentPanel":"/0/id"}},
+    {"method":"ui.find","params":{"role":"equipment_slot","parent":{"$ref":"equipmentPanel"},"entries":{"offset":0,"limit":32},"match":{"value":{"part":"weapon","itemId":{"$ref":"weaponId"},"locked":{"$ref":"weaponLocked"}}}},"capture":{"equipmentWeapon":"/0/id"}},
+    {"method":"ui.find","params":{"role":"avatar"},"capture":{"avatarPanel":"/0/id"}},
+    {"method":"ui.find","params":{"role":"avatar_slot","parent":{"$ref":"avatarPanel"},"entries":{"offset":0,"limit":32},"match":{"value":{"part":"hat","itemId":{"$ref":"wornHatId"},"equipped":true}}},"capture":{"avatarHat":"/0/id"}},
+    {"method":"ui.find","params":{"role":"avatar_slot","parent":{"$ref":"avatarPanel"},"entries":{"offset":0,"limit":32},"match":{"slot":"bag:0","value":{"itemId":{"$ref":"bagHatId"},"equipped":false}}},"capture":{"avatarBagHat":"/0/id"}},
+    {"method":"ui.read.batch","params":{"nodes":[{"nodeId":{"$ref":"equipmentWeapon"},"paths":["/panel","/slot","/value/itemId","/value/locked"]},{"nodeId":{"$ref":"avatarHat"},"paths":["/value/equipped","/value/container","/value/itemId"]},{"nodeId":{"$ref":"avatarBagHat"},"paths":["/value/equipped","/value/container","/value/itemId"]}]},"assert":[{"path":"/nodes/0/content/values","equals":{"/panel":"equipment","/slot":"weapon","/value/itemId":{"$ref":"weaponId"},"/value/locked":{"$ref":"weaponLocked"}}},{"path":"/nodes/1/content/values","equals":{"/value/equipped":true,"/value/container":"worn","/value/itemId":{"$ref":"wornHatId"}}},{"path":"/nodes/2/content/values","equals":{"/value/equipped":false,"/value/container":"bag","/value/itemId":{"$ref":"bagHatId"}}}]}
+  ]
+}

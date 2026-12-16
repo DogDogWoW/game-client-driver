@@ -1,0 +1,18 @@
+{
+  "inputs": {"sampleBagSlot":"0","sampleBagItemId":100003,"sampleWeaponId":100001,"sampleHatId":100005,"sampleHeldHatId":100006,"sampleSkillId":258},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/character"]},"capture":{"sampleCharacter":"/values/~1character"}},
+    {"method":"panels.read","params":{"sameFrame":true,"panels":[
+      {"panel":"skillbar","slots":["0"],"fields":["skillId","binding"]},
+      {"panel":"avatar","slots":["worn:hat","bag:0"],"fields":["itemId","equipped"]},
+      {"panel":"inventory","slots":[{"$ref":"sampleBagSlot"}],"fields":["itemId","count"]},
+      {"panel":"equipment","slots":["weapon"],"fields":["itemId","locked"]}
+    ]},"assert":[
+      {"path":"/sameFrame","equals":true},
+      {"path":"/panels/0/snapshot/cursor","equals":{"$response":"/cursor"}},{"path":"/panels/0/snapshot/character","equals":{"$ref":"sampleCharacter"}},{"path":"/panels/0/snapshot/slots/0/skillId","equals":{"$ref":"sampleSkillId"}},
+      {"path":"/panels/1/snapshot/cursor","equals":{"$response":"/cursor"}},{"path":"/panels/1/snapshot/character","equals":{"$ref":"sampleCharacter"}},{"path":"/panels/1/snapshot/slots/0/itemId","equals":{"$ref":"sampleHatId"}},{"path":"/panels/1/snapshot/slots/0/equipped","equals":true},{"path":"/panels/1/snapshot/slots/1/itemId","equals":{"$ref":"sampleHeldHatId"}},{"path":"/panels/1/snapshot/slots/1/equipped","equals":false},
+      {"path":"/panels/2/snapshot/cursor","equals":{"$response":"/cursor"}},{"path":"/panels/2/snapshot/character","equals":{"$ref":"sampleCharacter"}},{"path":"/panels/2/snapshot/slots/0/itemId","equals":{"$ref":"sampleBagItemId"}},
+      {"path":"/panels/3/snapshot/cursor","equals":{"$response":"/cursor"}},{"path":"/panels/3/snapshot/character","equals":{"$ref":"sampleCharacter"}},{"path":"/panels/3/snapshot/slots/0/itemId","equals":{"$ref":"sampleWeaponId"}}
+    ]}
+  ]
+}

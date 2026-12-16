@@ -1,0 +1,12 @@
+{
+  "inputs": {
+    "firstMoveSlot":{"panel":"inventory","container":"main","slot":"1"},
+    "secondMoveSlot":{"panel":"equipment","container":"equipment","slot":"weapon"},
+    "reportedMoveCount":1,
+    "moveTimeoutMs":90000
+  },
+  "steps": [
+    {"method":"state.read","params":{"paths":["/character","/scene"]},"capture":{"itemMoveCursor":"/cursor","itemMoveCharacter":"/values/~1character","itemMoveScene":"/values/~1scene"}},
+    {"method":"wait","params":{"cursor":{"$ref":"itemMoveCursor"},"kinds":["inventory.move_confirmed"],"data":{"character":{"$ref":"itemMoveCharacter"},"scene":{"$ref":"itemMoveScene"},"first":{"$ref":"firstMoveSlot"},"second":{"$ref":"secondMoveSlot"}},"timeoutMs":{"$ref":"moveTimeoutMs"}},"assert":[{"path":"/event/data/reportedCount","equals":{"$ref":"reportedMoveCount"}}]}
+  ]
+}

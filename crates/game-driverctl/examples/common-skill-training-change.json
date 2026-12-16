@@ -1,0 +1,11 @@
+{
+  "inputs": {"skillId":258,"beforeLevel":2,"afterLevel":3,"skillPage":0,"spBefore":120,"tpBefore":8,"spAfter":100,"tpAfter":8},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/character","/details/skill_points"]},"capture":{"trainingOwner":"/values/~1character","trainingCursor":"/cursor"},"assert":[{"path":"/values/~1details~1skill_points","equals":{"page":{"$ref":"skillPage"},"sp":{"$ref":"spBefore"},"tp":{"$ref":"tpBefore"}}}]},
+    {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":{"$ref":"skillId"},"page":{"$ref":"skillPage"}},"fields":["learnedLevel"]},"assert":[{"path":"/character","equals":{"$ref":"trainingOwner"}},{"path":"/slots/0/learnedLevel","equals":{"$ref":"beforeLevel"}}]},
+    {"method":"wait","params":{"cursor":{"$ref":"trainingCursor"},"kinds":["skill.learned_level_changed"],"data":{"character":{"$ref":"trainingOwner"},"page":{"$ref":"skillPage"},"skillId":{"$ref":"skillId"},"before":{"learnedLevel":{"$ref":"beforeLevel"}},"after":{"learnedLevel":{"$ref":"afterLevel"}}},"timeoutMs":60000}},
+    {"method":"wait","params":{"cursor":{"$ref":"trainingCursor"},"kinds":["skill.points_changed"],"data":{"character":{"$ref":"trainingOwner"},"page":{"$ref":"skillPage"},"before":{"sp":{"$ref":"spBefore"},"tp":{"$ref":"tpBefore"}},"after":{"sp":{"$ref":"spAfter"},"tp":{"$ref":"tpAfter"}}},"timeoutMs":60000}},
+    {"method":"state.read","params":{"paths":["/character","/details/skill_points"]},"assert":[{"path":"/values/~1character","equals":{"$ref":"trainingOwner"}},{"path":"/values/~1details~1skill_points","equals":{"page":{"$ref":"skillPage"},"sp":{"$ref":"spAfter"},"tp":{"$ref":"tpAfter"}}}]},
+    {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":{"$ref":"skillId"},"page":{"$ref":"skillPage"}},"fields":["learnedLevel"]},"assert":[{"path":"/character","equals":{"$ref":"trainingOwner"}},{"path":"/slots/0/learnedLevel","equals":{"$ref":"afterLevel"}}]}
+  ]
+}

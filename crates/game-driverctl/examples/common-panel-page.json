@@ -1,0 +1,7 @@
+{
+  "inputs": {"firstInventorySlot":"0","secondInventorySlot":"1","firstItemId":100003,"secondItemId":100004},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"firstInventorySlot"},{"$ref":"secondInventorySlot"}],"match":{"occupancy":"occupied"},"fields":["itemId"],"page":{"offset":0,"limit":1}},"capture":{"nextInventoryPage":"/page/nextOffset"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/page/total","equals":2},{"path":"/page/nextOffset","equals":1},{"path":"/slots/0/itemId","equals":{"$ref":"firstItemId"}}]},
+    {"method":"panel.read","params":{"panel":"inventory","slots":[{"$ref":"firstInventorySlot"},{"$ref":"secondInventorySlot"}],"match":{"occupancy":"occupied"},"fields":["itemId"],"page":{"offset":{"$ref":"nextInventoryPage"},"limit":1}},"assert":[{"path":"/page/total","equals":2},{"path":"/page/nextOffset","equals":null},{"path":"/slots/0/itemId","equals":{"$ref":"secondItemId"}}]}
+  ]
+}

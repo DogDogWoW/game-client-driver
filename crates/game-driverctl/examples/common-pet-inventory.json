@@ -1,0 +1,6 @@
+{
+  "inputs": {"petInventoryExtension":"REPLACE_WITH_ADVERTISED_EXTENSION_pet_inventory","heldPetId":400991013,"petSupplyId":24,"petSupplyCount":110},
+  "steps": [
+    {"method":"extension","params":{"name":{"$ref":"petInventoryExtension"},"args":{"slots":["pet:0","pet:160","pet:216"]}},"assert":[{"path":"/status","equals":"loaded"},{"path":"/totalSlots","equals":272},{"path":"/nextOffset","equals":null},{"path":"/slots/0/slot","equals":"pet:0"},{"path":"/slots/0/category","equals":"pet"},{"path":"/slots/0/itemId","equals":{"$ref":"heldPetId"}},{"path":"/slots/0/equipped","equals":false},{"path":"/slots/0/count","equals":null},{"path":"/slots/1/slot","equals":"pet:160"},{"path":"/slots/1/category","equals":"pet_artifact"},{"path":"/slots/1/occupancy","equals":"empty"},{"path":"/slots/2/slot","equals":"pet:216"},{"path":"/slots/2/category","equals":"pet_supplies"},{"path":"/slots/2/itemId","equals":{"$ref":"petSupplyId"}},{"path":"/slots/2/count","equals":{"$ref":"petSupplyCount"}}]}
+  ]
+}

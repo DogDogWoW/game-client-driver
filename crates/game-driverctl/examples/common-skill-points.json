@@ -1,0 +1,9 @@
+{
+  "inputs": {"skillPage":0,"spBefore":120,"tpBefore":8,"spAfter":100,"tpAfter":8},
+  "steps": [
+    {"method":"state.wait","params":{"match":{"/details/skill_points":{"page":{"$ref":"skillPage"},"sp":{"$ref":"spBefore"},"tp":{"$ref":"tpBefore"}}},"timeoutMs":5000},"assert":[{"path":"/matched","equals":true}]},
+    {"method":"state.read","params":{"paths":["/character","/details/skill_points"]},"capture":{"pointsCursor":"/cursor","pointsOwner":"/values/~1character"},"assert":[{"path":"/values/~1details~1skill_points","equals":{"page":{"$ref":"skillPage"},"sp":{"$ref":"spBefore"},"tp":{"$ref":"tpBefore"}}}]},
+    {"method":"wait","params":{"kinds":["skill.points_changed"],"cursor":{"$ref":"pointsCursor"},"data":{"character":{"$ref":"pointsOwner"},"page":{"$ref":"skillPage"},"before":{"sp":{"$ref":"spBefore"},"tp":{"$ref":"tpBefore"}},"after":{"sp":{"$ref":"spAfter"},"tp":{"$ref":"tpAfter"}}},"timeoutMs":60000}},
+    {"method":"state.read","params":{"paths":["/character","/details/skill_points"]},"assert":[{"path":"/values/~1character","equals":{"$ref":"pointsOwner"}},{"path":"/values/~1details~1skill_points","equals":{"page":{"$ref":"skillPage"},"sp":{"$ref":"spAfter"},"tp":{"$ref":"tpAfter"}}}]}
+  ]
+}

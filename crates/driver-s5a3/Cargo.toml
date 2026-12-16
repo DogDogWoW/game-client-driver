@@ -1,0 +1,19 @@
+[package]
+license.workspace = true
+name = "driver-s5a3"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+driver-dnf.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(all(windows, target_arch = "x86"))'.dependencies]
+automation-runtime.workspace = true
+quiet-audio = { path = "../quiet-audio" }
+quiet-launch = { path = "../quiet-launch" }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

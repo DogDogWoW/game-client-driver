@@ -1,0 +1,8 @@
+{
+  "inputs": {"repairSlot":"weapon","repairItemId":100001,"wornDurability":18,"repairedDurability":20,"repairTimeoutMs":90000},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"equipment","slots":[{"$ref":"repairSlot"}],"fields":["itemId","durability","maxDurability"]},"capture":{"repairCursor":"/cursor","repairCharacter":"/character"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0/itemId","equals":{"$ref":"repairItemId"}},{"path":"/slots/0/durability","equals":{"$ref":"wornDurability"}},{"path":"/slots/0/maxDurability","equals":{"$ref":"repairedDurability"}}]},
+    {"method":"wait","params":{"cursor":{"$ref":"repairCursor"},"timeoutMs":{"$ref":"repairTimeoutMs"},"data":{"character":{"$ref":"repairCharacter"}},"sequence":[{"kind":"equipment.repair_confirmed"},{"kind":"equipment.changed","data":{"slot":{"$ref":"repairSlot"},"before":{"itemId":{"$ref":"repairItemId"},"durability":{"$ref":"wornDurability"}},"after":{"itemId":{"$ref":"repairItemId"},"durability":{"$ref":"repairedDurability"}}}}]},"assert":[{"path":"/matched","equals":true}]},
+    {"method":"panel.read","params":{"panel":"equipment","slots":[{"$ref":"repairSlot"}],"fields":["itemId","durability","maxDurability"]},"assert":[{"path":"/character","equals":{"$ref":"repairCharacter"}},{"path":"/slots/0/itemId","equals":{"$ref":"repairItemId"}},{"path":"/slots/0/durability","equals":{"$ref":"repairedDurability"}},{"path":"/slots/0/maxDurability","equals":{"$ref":"repairedDurability"}}]}
+  ]
+}

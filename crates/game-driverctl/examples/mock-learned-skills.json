@@ -1,0 +1,11 @@
+{
+  "inputs": {"learnedSkillsExtension":"mock.learned_skills"},
+  "steps": [
+    {"method":"extension","params":{"name":"mock.learned_skills","args":{}},"assert":[{"path":"/status","equals":"not_loaded"},{"path":"/skills","equals":[]}]},
+    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"include":"common-learned-skills.json"},
+    {"method":"extension","params":{"name":"mock.learned_skills","args":{"skillId":258}},"assert":[{"path":"/skills","equals":[{"skillId":258,"learnedLevel":2,"slots":["0"],"cooldownMs":null,"cooldownReady":null,"commandKeys":null}]}]},
+    {"method":"extension","params":{"name":"mock.learned_skills","args":{"skillId":512}},"assert":[{"path":"/status","equals":"loaded"},{"path":"/skills","equals":[]}]},
+    {"method":"extension","params":{"name":"mock.learned_skills","args":{"id":258}},"expect_error":"invalid_params"}
+  ]
+}

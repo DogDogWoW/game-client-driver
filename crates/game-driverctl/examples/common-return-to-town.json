@@ -1,0 +1,9 @@
+{
+  "inputs": {"returnToTownTimeoutMs":30000},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_id","/details/dungeon_run_id","/details/dungeon_clear_map_index"]},"capture":{"returnToTownOwner":"/values/~1character","returnToTownDungeon":"/values/~1details~1dungeon_id","returnToTownRun":"/values/~1details~1dungeon_run_id","returnToTownClearMap":"/values/~1details~1dungeon_clear_map_index","returnToTownCursor":"/cursor"},"assert":[{"path":"/values/~1scene","equals":"dungeon"}]},
+    {"method":"act","params":{"action":{"kind":"return_to_town","expectedRunId":{"$ref":"returnToTownRun"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/keyPublished","equals":true},{"path":"/detail/clearMapIndex","equals":{"$ref":"returnToTownClearMap"}}]},
+    {"method":"wait","params":{"cursor":{"$ref":"returnToTownCursor"},"timeoutMs":{"$ref":"returnToTownTimeoutMs"},"sequence":[{"kind":"scene.dungeon_exited","data":{"scene":"town_loading"}},{"kind":"scene.dungeon_returned","data":{"scene":"town"}}],"data":{"character":{"$ref":"returnToTownOwner"},"runId":{"$ref":"returnToTownRun"},"dungeonId":{"$ref":"returnToTownDungeon"},"clearMapIndex":{"$ref":"returnToTownClearMap"}}},"assert":[{"path":"/matched","equals":true}]},
+    {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_run_id","/details/vitals"]},"assert":[{"path":"/values","equals":{"/scene":"town","/character":{"$ref":"returnToTownOwner"}}}]}
+  ]
+}

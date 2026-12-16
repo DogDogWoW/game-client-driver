@@ -1,0 +1,7 @@
+{
+  "inputs": {"healthCycleTimeoutMs":90000},
+  "steps": [
+    {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_run_id","/details/map_index"]},"capture":{"healthCycleCursor":"/cursor","healthCycleOwner":"/values/~1character","healthCycleRun":"/values/~1details~1dungeon_run_id","healthCycleRoom":"/values/~1details~1map_index"},"assert":[{"path":"/values/~1scene","equals":"dungeon"}]},
+    {"method":"wait","params":{"cursor":{"$ref":"healthCycleCursor"},"timeoutMs":{"$ref":"healthCycleTimeoutMs"},"data":{"character":{"$ref":"healthCycleOwner"},"runId":{"$ref":"healthCycleRun"},"mapIndex":{"$ref":"healthCycleRoom"}},"sequence":[{"kind":"actor.hp_depleted","data":{"after":{"current":0}}},{"kind":"actor.hp_restored","data":{"before":{"current":0}}}]},"assert":[{"path":"/matched","equals":true}]}
+  ]
+}

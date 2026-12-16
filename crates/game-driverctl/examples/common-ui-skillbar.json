@@ -1,0 +1,8 @@
+{
+  "inputs": {"expectedSkillId":258,"expectedBinding":"A","expectedSlot":"0"},
+  "steps": [
+    {"method":"ui.find","params":{"role":"skillbar"},"capture":{"skillbar":"/0/id"}},
+    {"method":"ui.find","params":{"parent":{"$ref":"skillbar"},"role":"skill_slot","entries":{"offset":0,"limit":16},"match":{"panel":"skillbar","slot":{"$ref":"expectedSlot"},"value":{"skillId":{"$ref":"expectedSkillId"}}}},"capture":{"skillNode":"/0/id"}},
+    {"method":"ui.read.batch","params":{"nodes":[{"nodeId":{"$ref":"skillbar"},"paths":["/value/page","/value/itemCount"]},{"nodeId":{"$ref":"skillNode"},"paths":["/value/occupancy","/value/skillId","/value/binding","/value/hasBinding","/node/visible"]}]},"assert":[{"path":"/nodes/0/ok","equals":true},{"path":"/nodes/1/content/values","equals":{"/value/occupancy":"occupied","/value/skillId":{"$ref":"expectedSkillId"},"/value/binding":{"$ref":"expectedBinding"},"/value/hasBinding":true,"/node/visible":null}}]}
+  ]
+}

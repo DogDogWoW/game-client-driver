@@ -1,0 +1,23 @@
+{
+  "inputs": {"nextCharacter":"Driver QA B","firstWeaponId":100004,"nextWeaponId":100001},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"equipment","slots":["weapon"],"fields":["itemId"]},"capture":{"firstCharacter":"/character","firstCursor":"/cursor"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0/itemId","equals":{"$ref":"firstWeaponId"}}]},
+    {"method":"act","params":{"action":{"kind":"return_to_character_selection","expectedCharacter":{"$ref":"firstCharacter"}}},"assert":[{"path":"/status","equals":"dispatched"}]},
+    {"method":"wait","params":{"kinds":["scene.character_select_ready"],"data":{"previousCharacter":{"$ref":"firstCharacter"}},"cursor":{"$ref":"firstCursor"},"timeoutMs":30000},"capture":{"rosterSeq":"/event/eventSeq"}},
+    {"method":"panels.read","params":{"panels":[{"panel":"equipment","slots":["weapon"]},{"panel":"inventory","slots":["0"]},{"panel":"avatar","slots":["worn:hat"]},{"panel":"skillbar","slots":["0"]}]},"assert":[
+      {"path":"/panels/0/snapshot/status","equals":"not_loaded"},{"path":"/panels/0/snapshot/character","equals":null},{"path":"/panels/0/snapshot/slots","equals":[]},
+      {"path":"/panels/1/snapshot/status","equals":"not_loaded"},{"path":"/panels/1/snapshot/character","equals":null},{"path":"/panels/1/snapshot/slots","equals":[]},
+      {"path":"/panels/2/snapshot/status","equals":"not_loaded"},{"path":"/panels/2/snapshot/character","equals":null},{"path":"/panels/2/snapshot/slots","equals":[]},
+      {"path":"/panels/3/snapshot/status","equals":"not_loaded"},{"path":"/panels/3/snapshot/character","equals":null},{"path":"/panels/3/snapshot/slots","equals":[]}
+    ]},
+    {"method":"act","params":{"action":{"kind":"select_character","name":{"$ref":"nextCharacter"}}}},
+    {"method":"wait","params":{"kinds":["scene.character_entered"],"data":{"character":{"$ref":"nextCharacter"},"previousCharacter":{"$ref":"firstCharacter"}},"cursor":{"$ref":"rosterSeq"},"timeoutMs":90000},"assert":[{"path":"/event/data/scene","equals":"town"}]},
+    {"method":"panels.read","params":{"panels":[{"panel":"equipment","slots":["weapon"],"fields":["itemId"]},{"panel":"inventory","fields":[],"slots":["0"]},{"panel":"avatar","fields":[],"slots":["worn:hat"]},{"panel":"skillbar","fields":[],"slots":["0"]}]},"assert":[
+      {"path":"/panels/0/snapshot/status","equals":"loaded"},{"path":"/panels/0/snapshot/character","equals":{"$ref":"nextCharacter"}},{"path":"/panels/0/snapshot/slots/0/itemId","equals":{"$ref":"nextWeaponId"}},
+      {"path":"/panels/1/snapshot/status","equals":"loaded"},{"path":"/panels/1/snapshot/character","equals":{"$ref":"nextCharacter"}},
+      {"path":"/panels/2/snapshot/status","equals":"loaded"},{"path":"/panels/2/snapshot/character","equals":{"$ref":"nextCharacter"}},
+      {"path":"/panels/3/snapshot/status","equals":"loaded"},{"path":"/panels/3/snapshot/character","equals":{"$ref":"nextCharacter"}}
+    ]},
+    {"method":"events","params":{"cursor":{"$ref":"rosterSeq"},"categories":["equipment","inventory","avatar"],"data":{"character":{"$ref":"nextCharacter"}}},"assert":[{"path":"/events","equals":[]}]}
+  ]
+}

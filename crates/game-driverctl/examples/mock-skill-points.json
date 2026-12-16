@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {"method":"state.read","params":{"paths":["/details/skill_points"]},"assert":[{"path":"/values/~1details~1skill_points","equals":null}]},
+    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"state.read","params":{"paths":["/details/skill_points"]},"capture":{"pointsCursor":"/cursor"},"assert":[{"path":"/values/~1details~1skill_points","equals":{"page":0,"sp":120,"tp":8}}]},
+    {"method":"extension","params":{"name":"mock.set_skill_points","args":{"sp":0,"tp":7}}},
+    {"method":"wait","params":{"categories":["skill"],"cursor":{"$ref":"pointsCursor"},"data":{"after":{"sp":0,"tp":7}},"timeoutMs":3000},"capture":{"pointsEvent":"/event/eventSeq"},"assert":[{"path":"/event/kind","equals":"skill.points_changed"},{"path":"/event/data/before/sp","equals":120}]},
+    {"method":"state.read","params":{"paths":["/details/skill_points"]},"assert":[{"path":"/values/~1details~1skill_points","equals":{"page":0,"sp":0,"tp":7}}]},
+    {"method":"extension","params":{"name":"mock.set_skill_points","args":{"sp":0,"tp":7}},"assert":[{"path":"/changed","equals":false}]},
+    {"method":"events","params":{"kinds":["skill.points_changed"],"cursor":{"$ref":"pointsEvent"}},"assert":[{"path":"/events","equals":[]}]},
+    {"method":"act","params":{"action":{"kind":"return_to_character_selection","expectedCharacter":"Driver QA"}}},
+    {"method":"state.read","params":{"paths":["/details/skill_points"]},"assert":[{"path":"/values/~1details~1skill_points","equals":null}]}
+  ]
+}

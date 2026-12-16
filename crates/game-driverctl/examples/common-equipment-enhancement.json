@@ -1,0 +1,9 @@
+{
+  "inputs": {"enhancedEquipmentSlot":"weapon","enhancedItemId":100001,"equipmentReinforcement":10,"equipmentRefinement":3,"equipmentAmplifyType":0,"equipmentAmplifyValue":0},
+  "steps": [
+    {"method":"panel.read","params":{"panel":"equipment","slots":[{"$ref":"enhancedEquipmentSlot"}],"fields":["itemId","reinforcement","refinement","amplifyType","amplifyValue"]},"assert":[{"path":"/status","equals":"loaded"},{"path":"/slots/0/itemId","equals":{"$ref":"enhancedItemId"}},{"path":"/slots/0/reinforcement","equals":{"$ref":"equipmentReinforcement"}},{"path":"/slots/0/refinement","equals":{"$ref":"equipmentRefinement"}},{"path":"/slots/0/amplifyType","equals":{"$ref":"equipmentAmplifyType"}},{"path":"/slots/0/amplifyValue","equals":{"$ref":"equipmentAmplifyValue"}}]},
+    {"method":"ui.find","params":{"role":"equipment"},"capture":{"enhancedEquipmentPanel":"/0/id"}},
+    {"method":"ui.find","params":{"parent":{"$ref":"enhancedEquipmentPanel"},"role":"equipment_slot","entries":{"offset":0,"limit":32},"match":{"value":{"part":{"$ref":"enhancedEquipmentSlot"},"itemId":{"$ref":"enhancedItemId"},"reinforcement":{"$ref":"equipmentReinforcement"}}}},"capture":{"enhancedEquipmentNode":"/0/id"}},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"enhancedEquipmentNode"},"paths":["/value/refinement","/value/amplifyType","/value/amplifyValue"]},"assert":[{"path":"/values/~1value~1refinement","equals":{"$ref":"equipmentRefinement"}},{"path":"/values/~1value~1amplifyType","equals":{"$ref":"equipmentAmplifyType"}},{"path":"/values/~1value~1amplifyValue","equals":{"$ref":"equipmentAmplifyValue"}}]}
+  ]
+}
