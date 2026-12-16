@@ -126,6 +126,7 @@ def pack(args):
     }
     assets = {
         "tools": ("driver-tools-windows-x64.zip", {
+            "skills/game-client-driver/SKILL.md": (ROOT / "skills/game-client-driver/SKILL.md").read_bytes(),
             "game-driverctl.exe": executable(args.bin / "game-driverctl.exe"),
             "examples/mock-town.json": (ROOT / "crates/game-driverctl/examples/mock-town.json").read_bytes(),
             "快速开始.md": (ROOT / "docs/使用指南/预编译组件.md").read_bytes(),

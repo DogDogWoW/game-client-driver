@@ -183,6 +183,10 @@ Windows x64 开发者可以从[发行页](https://github.com/DogDogWoW/game-clie
 - [雾神版本接入指南](docs/版本适配/S9A5/接入指南.md)
 - [轻装上阵版本接入指南（未验证）](docs/版本适配/S5A3/接入指南.md)
 
+## Agent Skill
+
+工具 ZIP 中的 `skills/game-client-driver` 包含[原生诊断 Skill](skills/game-client-driver/SKILL.md)。将整个目录复制到 Agent 宿主的技能目录，即可按实例发现、能力核对和独立读回的步骤验证 Mock 或获授权的客户端。原生 CLI 可独立使用。
+
 ## 多版本扩展与后续计划
 
 不同版本在数据结构、界面布局和操作方式上存在差异，但大量基础能力可以复用。每个版本独立维护自己的实现、配置、接口清单和测试用例，共享公共运行时及游戏数据模型。

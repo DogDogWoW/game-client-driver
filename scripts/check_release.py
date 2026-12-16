@@ -91,7 +91,8 @@ Get-Process -Name game-driverctl -ErrorAction SilentlyContinue |
 def from_archives(directory):
     # Extract only the expected payloads into a clean installation.
     files = {
-        "driver-tools-windows-x64.zip": ["game-driverctl.exe", "examples/mock-town.json"],
+        "driver-tools-windows-x64.zip": ["game-driverctl.exe", "examples/mock-town.json",
+                                          "skills/game-client-driver/SKILL.md"],
         "driver-mock-windows-x64.zip": ["driver-mock.exe"],
         "driver-signal-garden-windows-x64.zip": ["driver-signal-garden.exe", "check_agent.py"],
     }
@@ -101,6 +102,9 @@ def from_archives(directory):
             with ZipFile(directory / zip_name) as archive:
                 for member in members:
                     archive.extract(member, clean)
+        skill = (clean / "skills/game-client-driver/SKILL.md").read_bytes()
+        if not skill or skill != (ROOT / "skills/game-client-driver/SKILL.md").read_bytes():
+            raise ValueError("Driver Skill differs from source")
         try:
             check(clean, clean / "examples/mock-town.json", clean / "check_agent.py")
         finally:

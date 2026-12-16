@@ -20,7 +20,7 @@ BUILD_FIELDS = {
 }
 SKIP = {".git", "target", ".venv", "__pycache__", "build", "dist", ".pytest_cache"}
 DOC_INDEX = "docs/接口参考/接口索引.json"
-ROOT_FILES = ("README.md", "AGENTS.md", "LICENSE", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md")
+ROOT_FILES = ("skills/game-client-driver/SKILL.md", "README.md", "AGENTS.md", "LICENSE", "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md")
 issues = []
 
 
