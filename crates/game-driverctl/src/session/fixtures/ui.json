@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "ui",
+      "type": "query",
+      "id": "ui.panel_state",
+      "contractVersion": "1.0",
+      "description": "读取面板开关和当前场景引用。城镇可读菜单和背包，副本可读背包。打开的背包另报主分页和可识别的子页。",
+      "params": {"type":"object","additionalProperties":false,"required":["panel"],"properties":{"panel":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["open","windowRef"],"properties":{"open":{"type":"boolean"},"windowRef":{"type":["string","null"],"minLength":1},
+          "selectedPage":{"type":["integer","null"]},"selectedSubpage":{"type":["integer","null"]}}},
+        "scope":{"type":"object","properties":{"scene":{"type":"string"},"character":{"type":"string"},"sceneRef":{"type":"string","minLength":1}}},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.set_panel_open",
+      "contractVersion": "1.0",
+      "description": "在城镇按角色和预期原状态设置面板开关。重复目标不反向切换。",
+      "params": {"type":"object","additionalProperties":false,"required":["panel","open","expectedOpen","character"],"properties":{"panel":{"type":"string","minLength":1},"open":{"type":"boolean"},"expectedOpen":{"type":"boolean"},"character":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "panel":{"type":"string"},"unchanged":{"type":"boolean"}
+        }}
+      }},
+      "reads": ["ui.panel_state"],
+      "requires": [{"type":"query","id":"ui.panel_state","contractVersion":"1.0"}],
+      "effect": {
+        "query": "ui.panel_state", "contractVersion": "1.0",
+        "args": {"panel":"panel"}, "scope": {"scene":"town"},
+        "identity": {"character":"/scope/character"},
+        "expected": {"expectedOpen":"/value/open"},
+        "target": {"open":"/value/open"},
+        "presence": {"/value/open":"/value/windowRef"},
+        "events": [
+          {"id":"ui.panel_opened","contractVersion":"1.0","when":{"open":true},"data":{"panel":"panel","character":"character"}},
+          {"id":"ui.panel_closed","contractVersion":"1.0","when":{"open":false},"data":{"panel":"panel","character":"character"}}
+        ]
+      },
+      "options": {"waitFor":["accepted","effect"]}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.set_panel_open",
+      "contractVersion": "1.1",
+      "description": "按同次角色与场景读回设置背包或城镇菜单。副本换房或同名重登后先重读，不用城镇事件确认副本结果。",
+      "params": {"type":"object","additionalProperties":false,"required":["panel","open","expectedOpen","character","scene","sceneRef"],"properties":{"panel":{"type":"string","minLength":1},"open":{"type":"boolean"},"expectedOpen":{"type":"boolean"},"character":{"type":"string","minLength":1},
+        "scene":{"type":"string","enum":["town","dungeon"]},"sceneRef":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "panel":{"type":"string"},"unchanged":{"type":"boolean"}
+        }}
+      }},
+      "reads": ["ui.panel_state"],
+      "requires": [{"type":"query","id":"ui.panel_state","contractVersion":"1.0"}],
+      "effect": {
+        "query": "ui.panel_state", "contractVersion": "1.0",
+        "args": {"panel":"panel"},
+        "identity": {"character":"/scope/character","scene":"/scope/scene","sceneRef":"/scope/sceneRef"},
+        "expected": {"expectedOpen":"/value/open"},
+        "target": {"open":"/value/open"},
+        "presence": {"/value/open":"/value/windowRef"},
+        "events": [
+          {"id":"ui.panel_opened","contractVersion":"1.0","when":{"open":true,"scene":"town","panel":"inventory"},"data":{"panel":"panel","character":"character"}},
+          {"id":"ui.panel_closed","contractVersion":"1.0","when":{"open":false,"scene":"town","panel":"inventory"},"data":{"panel":"panel","character":"character"}}
+        ]
+      },
+      "options": {"waitFor":["accepted","effect"]}
+    },
+    {
+      "module": "ui",
+      "type": "event",
+      "id": "ui.panel_opened",
+      "contractVersion": "1.0",
+      "description": "同一角色的面板从关闭变为打开。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":["panel"],"properties":{"panel":{"type":"string","minLength":1},"character":{"type":["string","null"]},"nodeId":{"type":"string"},"selectedIndex":{"type":["integer","null"],"minimum":0}}},
+      "category": "ui",
+      "delivery": "change"
+    },
+    {
+      "module": "ui",
+      "type": "event",
+      "id": "ui.panel_closed",
+      "contractVersion": "1.0",
+      "description": "同一角色的面板从打开变为关闭，旧引用失效。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":["panel"],"properties":{"panel":{"type":"string","minLength":1},"character":{"type":["string","null"]},"nodeId":{"type":"string"},"selectedIndex":{"type":["integer","null"],"minimum":0}}},
+      "category": "ui",
+      "delivery": "change"
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.select_inventory_page",
+      "contractVersion": "1.0",
+      "description": "在城镇或副本选择当前背包的主分页，页号从 0 开始，不自动开窗。已在目标页时不投递。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","index"],"properties":{"windowRef":{"type":"string","minLength":1},"index":{"type":"integer","minimum":0}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "windowRef":{"type":"string"},"unchanged":{"type":"boolean"},"targetPage":{"type":"integer"},"previousPage":{"type":"integer"}
+        }}
+      }},
+      "reads": ["ui.panel_state"],
+      "requires": [{"type":"query","id":"ui.panel_state","contractVersion":"1.0"}]
+    }
+  ]
+}

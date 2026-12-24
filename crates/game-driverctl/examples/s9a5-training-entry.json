@@ -15,17 +15,17 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action": {"kind": "move", "direction": "down", "durationMs": {"$ref": "stepDownMs"}}},
+      "method": "biz",
+      "params": ["act", "input.move", {"direction": "down", "durationMs": {"$ref": "stepDownMs"}}, "--contract-version", "1.0"],
       "assert": [
-        {"path": "/detail/released", "equals": true},
-        {"path": "/detail/releaseInterrupted", "equals": false}
+        {"path": "/receipt/detail/released", "equals": true},
+        {"path": "/receipt/detail/releaseInterrupted", "equals": false}
       ]
     },
     {
-      "method": "act",
-      "params": {"action": {"kind": "move", "direction": "up", "durationMs": {"$ref": "stepUpMs"}}},
-      "assert": [{"path": "/detail/released", "equals": true}]
+      "method": "biz",
+      "params": ["act", "input.move", {"direction": "up", "durationMs": {"$ref": "stepUpMs"}}, "--contract-version", "1.0"],
+      "assert": [{"path": "/receipt/detail/released", "equals": true}]
     },
     {
       "method": "wait.state",

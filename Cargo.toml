@@ -3,14 +3,20 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 publish = false
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
+dnf-actor-sample = { path = "crates/dnf-actor-sample" }
+dnf-input = { path = "crates/dnf-input" }
+dnf-skill = { path = "crates/dnf-skill" }
+dnf-views = { path = "crates/dnf-views" }
 automation-core = { path = "crates/automation-core" }
-driver-dnf = { path = "crates/driver-dnf" }
+dnf-native = { path = "crates/dnf-native" }
+driver-dnf-core = { path = "crates/driver-dnf-core" }
+driver-contract = { path = "crates/driver-contract" }
 driver-api = { path = "crates/driver-api" }
 automation-runtime = { path = "crates/automation-runtime" }
 serde = { version = "1", features = ["derive"] }

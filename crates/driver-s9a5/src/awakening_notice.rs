@@ -2,7 +2,7 @@ use crate::{
     game_menu::{active_popup, popup_binding},
     native::{pointer, read},
 };
-use driver_dnf::{ActionOutcome, ActionPhase, DriverError, DriverResult, UiNode};
+use dnf_native::{ActionOutcome, ActionPhase, DriverError, DriverResult, UiNode};
 use serde_json::json;
 
 const POPUP: usize = 2518;
@@ -67,7 +67,7 @@ pub(crate) fn node(epoch: u64) -> UiNode {
         control_name: Some("awakening_notice_confirm".into()),
         text: Some("确认".into()),
         visible: Some(true),
-        actions: vec!["click".into()],
+        actions: vec!["dnf.ui.acknowledge_awakening".into()],
         ..UiNode::default()
     }
 }

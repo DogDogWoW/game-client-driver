@@ -39,6 +39,7 @@ struct Step {
     capture: HashMap<String, String>,
     #[serde(default)]
     assert: Vec<Assertion>,
+    #[serde(alias = "expectError")]
     expect_error: Option<String>,
     select: Option<Assertion>,
 }
@@ -84,6 +85,37 @@ fn read_scenario(file: &Path) -> Result<Scenario, Failure> {
     )
 }
 
+// Only explicit relative paths follow the declaring file, including nested scenarios.
+fn resolve_contract_path(file: &Path, params: &mut Option<Value>) {
+    let Some(Value::Array(args)) = params else {
+        return;
+    };
+    let Some(i) = args.iter().position(|arg| arg == "--contracts") else {
+        return;
+    };
+    if let Some(Value::String(dir)) = args.get_mut(i + 1) {
+        if dir.starts_with("./") || dir.starts_with("../") {
+            *dir = file.with_file_name(&*dir).to_string_lossy().into_owned();
+        }
+    }
+}
+
+#[test]
+fn nested_contract_path_follows_its_scenario() {
+    let mut args = Some(json!([
+        "act",
+        "fixture.select_character",
+        {},
+        "--contracts",
+        "../mock-contracts"
+    ]));
+    resolve_contract_path(Path::new("tools/examples/mock-town.json"), &mut args);
+    assert_eq!(
+        Path::new(args.as_ref().unwrap()[4].as_str().unwrap()),
+        Path::new("tools/examples/../mock-contracts")
+    );
+}
+
 struct ScenarioPlan {
     steps: Vec<(Step, Option<PathBuf>)>,
     defaults: HashMap<String, Value>,
@@ -99,7 +131,10 @@ impl ScenarioPlan {
     ) -> Result<(), Failure> {
         for step in steps {
             match step {
-                ScenarioStep::Call(step) => {
+                ScenarioStep::Call(mut step) => {
+                    if step.method == "biz" {
+                        resolve_contract_path(file, &mut step.params);
+                    }
                     let included_from = if self.stack.len() > 1 {
                         self.stack.last().cloned()
                     } else {
@@ -246,16 +281,86 @@ fn response_assertions_use_the_current_reading_and_reject_a_missing_path() {
     );
 }
 
+#[derive(Default)]
+struct Cleanup {
+    pending: Option<Value>,
+    close_attempted: bool,
+}
+
+impl Cleanup {
+    fn observe(&mut self, report: &Value) {
+        let op = &report["operation"];
+        if !op.is_object() || report["dispatch"] == "not_sent" {
+            return;
+        }
+        self.close_attempted |= op["closeRequest"] == true;
+        if matches!(
+            report["phase"].as_str(),
+            Some("accepted" | "running" | "unknown")
+        ) || report["code"] == "OUTCOME_UNKNOWN"
+        {
+            self.pending = Some(op.clone());
+        } else if self.pending.as_ref() == Some(op) {
+            self.pending = None;
+        }
+    }
+}
+
+#[test]
+fn s9a5_cleanup_preserves_original_op_and_does_not_repeat_negotiated_close() {
+    let mut state = Cleanup::default();
+    let op = json!({"actionId":"first"});
+    state.observe(&json!({"operation":op,"phase":"accepted"}));
+    state.observe(&json!({"operation":{"actionId":"other"},"phase":"rejected"}));
+    assert_eq!(state.pending.as_ref(), Some(&op));
+    state.observe(&json!({"operation":op,"phase":"observed"}));
+    assert!(state.pending.is_none());
+    let close = json!({"actionId":"end","closeRequest":true});
+    state.observe(&json!({"operation":close,"dispatch":"not_sent"}));
+    assert!(!state.close_attempted);
+    state.observe(&json!({"operation":close,"code":"OUTCOME_UNKNOWN"}));
+    assert!(state.close_attempted);
+}
+
+// A pending business operation belongs to its original resident session. Do
+// not try a second session if the original can no longer prove ownership.
+async fn close_target(
+    endpoint: &str,
+    params: Value,
+    instance: Option<&str>,
+    pending: Option<&Value>,
+) -> Result<(Result<Value, Failure>, u64, Option<String>), Failure> {
+    if let Some(op) = pending {
+        let owner = op["owner"]
+            .as_str()
+            .ok_or_else(|| invalid("missing operation owner"))?;
+        let original = op["sessionId"]
+            .as_str()
+            .ok_or_else(|| invalid("missing original session"))?;
+        if op["endpoint"] != endpoint || instance.is_none() || instance != op["instanceId"].as_str()
+        {
+            return Err(Failure::Remote(json!({"code":"INSTANCE_CHANGED"})));
+        }
+        let client =
+            session::Business::bind(endpoint.into(), owner.into(), instance, Some(original))
+                .await?;
+        let result = client.call("__biz_close", params, Some(op)).await;
+        return Ok((result, 0, instance.map(str::to_owned)));
+    }
+    session::invoke_with_instance(endpoint, "close", params, instance).await
+}
+
 async fn step(
     endpoint: &str,
-    step: Step,
+    mut step: Step,
     values: &mut HashMap<String, Value>,
     calls: &mut u64,
     response_bytes: &mut u64,
     instance: &mut Option<String>,
+    cleanup: &mut Cleanup,
 ) -> Result<Value, Failure> {
-    let params = resolve(step.params.unwrap_or_else(|| json!({})), values)?;
-    let mut result = if step.method == "wait.state" {
+    let params = resolve(step.params.take().unwrap_or_else(|| json!({})), values)?;
+    let result = if step.method == "wait.state" {
         let path = params["path"]
             .as_str()
             .ok_or_else(|| invalid("wait.state requires path"))?;
@@ -325,7 +430,7 @@ async fn step(
                         .as_u64()
                         .ok_or_else(|| invalid("state response missing cursor"))?;
                     if state.pointer(path) == Some(expected) {
-                        break state;
+                        break Ok(state);
                     }
                     last_actual = state.pointer(path).cloned();
                     cursor = Some(sequence);
@@ -349,17 +454,182 @@ async fn step(
         }
     } else {
         *calls += 1;
-        let (result, bytes, attached) = session::invoke_with_instance(
-            endpoint,
-            &step.method,
-            params.clone(),
-            instance.as_deref(),
-        )
-        .await?;
+        let (result, bytes, attached) = if step.method == "biz" {
+            let reply = crate::biz::scenario(endpoint, &params, instance).await;
+            // A failed first bind cannot authorize a subsequent write to a replacement.
+            if instance.is_none() {
+                return reply;
+            }
+            if let Ok(report) | Err(Failure::Remote(report)) = &reply {
+                cleanup.observe(report);
+            }
+            let bytes = reply.as_ref().map_or(0, |v| v.to_string().len() as u64);
+            (reply, bytes, None)
+        } else if step.method == "close" {
+            close_target(
+                endpoint,
+                params.clone(),
+                instance.as_deref(),
+                cleanup.pending.as_ref(),
+            )
+            .await?
+        } else {
+            session::invoke_with_instance(
+                endpoint,
+                &step.method,
+                params.clone(),
+                instance.as_deref(),
+            )
+            .await?
+        };
         if instance.is_none() {
             *instance = attached;
         }
         *response_bytes += bytes;
+        result
+    };
+    finish_step(step, params, result, values)
+}
+
+fn finish_step(
+    step: Step,
+    params: Value,
+    reply: Result<Value, Failure>,
+    values: &mut HashMap<String, Value>,
+) -> Result<Value, Failure> {
+    // A local assertion or capture failure cannot undo an already submitted action.
+    let operation = match &reply {
+        Ok(value) | Err(Failure::Remote(value)) if step.method == "biz" => {
+            value.get("operation").filter(|v| v.is_object()).cloned()
+        }
+        _ => None,
+    };
+    let mut result = check_step(step, params, reply, values);
+    if let (Some(op), Err(Failure::Remote(error))) = (operation, &mut result) {
+        error["operation"] = op;
+    }
+    result
+}
+
+#[test]
+fn s9a5_lifecycle_requires_confirmed_release_and_no_foreground_window() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/s9a5-lifecycle.json");
+    let validate = |reply| {
+        let scenario = read_scenario(&file).unwrap();
+        assert!(matches!(
+            scenario.launch.unwrap().mode,
+            quiet_launch::Mode::VisibleNoActivate
+        ));
+        let step = scenario.steps.into_iter().find_map(|step| match step {
+            ScenarioStep::Call(step) if step.method == "state" => Some(step),
+            _ => None,
+        });
+        finish_step(step.unwrap(), json!({}), Ok(reply), &mut HashMap::new())
+    };
+    let ready = json!({"snapshot":{"scene":"character_select","details":{
+        "character_roster_ready":true,"audio":{"status":"muted"},
+        "client_window":{"ready":true,"responding":true,"visible":true,"onScreen":true,
+            "foreground":false,"foregroundProcess":false,
+            "quietStartupState":"released","quietStartupActive":false}
+    }}});
+    validate(ready.clone()).unwrap();
+    for (field, value) in [
+        ("quietStartupState", json!("disabled")),
+        ("quietStartupState", json!("unknown")),
+        ("quietStartupActive", Value::Null),
+        ("quietStartupActive", json!(true)),
+        ("foregroundProcess", json!(true)),
+        ("foreground", json!(true)),
+        ("onScreen", json!(false)),
+        ("responding", json!(false)),
+    ] {
+        let mut changed = ready.clone();
+        changed["snapshot"]["details"]["client_window"][field] = value;
+        let error = validate(changed).unwrap_err().json();
+        assert_eq!(error["code"], "ASSERTION_FAILED");
+        assert_eq!(
+            error["path"],
+            format!("/snapshot/details/client_window/{field}")
+        );
+    }
+}
+
+#[test]
+fn biz_postprocessing_keeps_the_original_operation_for_status() {
+    let op = json!({"actionId":"original","instanceId":"i","sessionId":"s"});
+    let reply = json!({"operation":op,"phase":"dispatched"});
+    for mut spec in [
+        json!({"capture":{"bad":"/missing"}}),
+        json!({"select":{"path":"/id","equals":1}}),
+        json!({"select":{"path":"/id","equals":{"$ref":"missing"}}}),
+        json!({"assert":[{"path":"/phase","equals":"observed"}]}),
+        json!({"assert":[{"path":"/phase","equals":{"$response":"/missing"}}]}),
+        json!({"expectError":"ACTION_REJECTED"}),
+    ] {
+        spec["method"] = json!("biz");
+        let step = serde_json::from_value(spec).unwrap();
+        let error = finish_step(step, json!([]), Ok(reply.clone()), &mut HashMap::new())
+            .unwrap_err()
+            .json();
+        assert_eq!(error["operation"], op);
+    }
+}
+
+#[test]
+fn biz_validation_error_without_operation_still_checks_its_specific_reason() {
+    let check = |message| {
+        let step = serde_json::from_value(json!({
+            "method":"biz", "expect_error":"CLI_ERROR",
+            "assert":[{"path":"/expectedError/message","equals":"invalid argument id"}]
+        }))
+        .unwrap();
+        check_step(step, json!([]), Err(invalid(message)), &mut HashMap::new())
+    };
+    assert!(check("invalid argument id")
+        .unwrap()
+        .get("operation")
+        .is_none());
+    assert_eq!(
+        check("wrong option").unwrap_err().json()["code"],
+        "ASSERTION_FAILED"
+    );
+}
+
+#[test]
+fn biz_expected_error_can_save_the_operation_and_preserves_it_on_mismatch() {
+    let op = json!({"actionId":"original","instanceId":"i","sessionId":"s"});
+    let err = || {
+        Err(Failure::Remote(
+            json!({"code":"OUTCOME_UNKNOWN","operation":op}),
+        ))
+    };
+    let mut values = HashMap::new();
+    let step = |expected| {
+        serde_json::from_value(json!({
+            "method":"biz","expectError":expected,"capture":{"saved":"/operation"}
+        }))
+        .unwrap()
+    };
+    let matched = finish_step(step("OUTCOME_UNKNOWN"), json!([]), err(), &mut values).unwrap();
+    assert_eq!(matched["expectedError"]["code"], "OUTCOME_UNKNOWN");
+    assert_eq!(matched["operation"], op);
+    assert_eq!(values["saved"], op);
+    let error = finish_step(step("ACTION_REJECTED"), json!([]), err(), &mut values)
+        .unwrap_err()
+        .json();
+    assert_eq!(error["code"], "EXPECTED_ERROR_MISMATCH");
+    assert_eq!(error["operation"], op);
+}
+
+fn check_step(
+    step: Step,
+    params: Value,
+    result: Result<Value, Failure>,
+    values: &mut HashMap<String, Value>,
+) -> Result<Value, Failure> {
+    let mut result = if step.method == "wait.state" {
+        result?
+    } else {
         let result = result.and_then(|result| {
             if matches!(step.method.as_str(), "act" | "action") && result["status"] == "rejected" {
                 Err(Failure::Remote(
@@ -369,10 +639,19 @@ async fn step(
                 Ok(result)
             }
         });
-        if let Some(expected) = &step.expect_error {
+        let result = if let Some(expected) = &step.expect_error {
             match result {
                 Err(Failure::Remote(error)) if error["code"] == *expected => {
-                    return Ok(json!({"expectedError":error}))
+                    if step.method != "biz" {
+                        return Ok(json!({"expectedError":error}));
+                    }
+                    // Local contract validation can fail before an operation exists.
+                    // Its diagnostic must still pass the scenario's assertions.
+                    let mut result = json!({"expectedError":error});
+                    if error["operation"].is_object() {
+                        result["operation"] = error["operation"].clone();
+                    }
+                    Ok(result)
                 }
                 actual => {
                     return Err(Failure::Remote(
@@ -380,7 +659,9 @@ async fn step(
                     ))
                 }
             }
-        }
+        } else {
+            result
+        };
         match result {
             Err(Failure::Remote(mut error))
                 if matches!(step.method.as_str(), "wait" | "events")
@@ -449,7 +730,9 @@ async fn step(
                 "actual":actual,"present":actual.is_some(),"actionId":result["actionId"],
             });
             add_read_context(&mut error, &step.method, &params, &result, &assertion.path);
-            if matches!(step.method.as_str(), "act" | "action") {
+            if matches!(step.method.as_str(), "act" | "action")
+                || (step.method == "biz" && result["operation"].is_object())
+            {
                 error["outcome"] = result;
             }
             return Err(Failure::Remote(error));
@@ -598,6 +881,10 @@ pub async fn run(
         }
     }
     let target = target.or(endpoint(&selection)?);
+    let has_business = plan.steps.iter().any(|(s, _)| s.method == "biz");
+    if has_business && target.is_none() && scenario.launch.is_none() {
+        return Err(invalid("biz scenario requires an explicit target"));
+    }
     let close_on_failure = scenario
         .launch
         .as_ref()
@@ -655,15 +942,21 @@ pub async fn run(
     let child = launched
         .as_ref()
         .filter(|child| Some(child.pid()) == launched_pid);
-    let initial_metrics = session::invoke(&target, "__metrics", json!({})).await.ok();
+    let initial_metrics = if has_business {
+        None
+    } else {
+        session::invoke(&target, "__metrics", json!({})).await.ok()
+    };
     let mut values = plan.defaults;
     values.extend(scenario.inputs);
     let mut results = Vec::new();
     let (mut calls, mut response_bytes) = (0, 0);
     let mut instance = None;
     let mut failure = None;
+    let mut cleanup = Cleanup::default();
     for (index, (spec, file)) in plan.steps.into_iter().enumerate() {
         let method = spec.method.clone();
+        cleanup.close_attempted |= method == "close";
         let step_started = Instant::now();
         let operation = step(
             &target,
@@ -672,6 +965,7 @@ pub async fn run(
             &mut calls,
             &mut response_bytes,
             &mut instance,
+            &mut cleanup,
         );
         let result = match child.filter(|_| method != "close") {
             Some(child) => tokio::select! {
@@ -687,16 +981,21 @@ pub async fn run(
                 entry["status"] = json!("ok");
                 if scenario.verbose {
                     entry["result"] = result;
+                } else if method == "biz" && result["operation"].is_object() {
+                    entry["operation"] = result["operation"].clone();
                 }
                 results.push(entry);
             }
             Err(error) => {
                 entry["status"] = json!("failed");
-                results.push(entry);
                 let mut error = error.json();
                 if !error.is_object() {
                     error = json!({"detail":error});
                 }
+                if method == "biz" && error["operation"].is_object() {
+                    entry["operation"] = error["operation"].clone();
+                }
+                results.push(entry);
                 error["step"] = json!(index + 1);
                 error["method"] = json!(method);
                 if let Some(file) = file {
@@ -729,7 +1028,7 @@ pub async fn run(
     }
     summary["summaryBytes"] = json!(0);
     let (mut response, summary_path) = if let Some(mut error) = failure {
-        if !exited {
+        if !exited && error["method"] != "biz" {
             error["diagnostics"] = match session::invoke_with_instance(
                 &target,
                 "__diagnostics",
@@ -744,12 +1043,14 @@ pub async fn run(
             };
         }
         if let Some(pid) = launched_pid.filter(|_| close_on_failure && !exited) {
-            summary["cleanup"] = if let Some(instance) = instance.as_deref() {
-                let closed = session::invoke_with_instance(
+            summary["cleanup"] = if cleanup.close_attempted {
+                json!({"status":"skipped","reason":"close_already_requested"})
+            } else if let Some(instance) = instance.as_deref() {
+                let closed = close_target(
                     &target,
-                    "close",
                     json!({"expectedPid":pid}),
                     Some(instance),
+                    cleanup.pending.as_ref(),
                 )
                 .await
                 .and_then(|(result, _, _)| result);
@@ -784,4 +1085,60 @@ pub async fn run(
     } else {
         Err(Failure::Remote(response["error"].take()))
     }
+}
+
+#[test]
+fn s9a5_examples_use_exact_contracts_and_verified_receipt_fields() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut writes = 0;
+    let mut closes = 0;
+    for name in [
+        "lifecycle",
+        "training-entry",
+        "training-skills",
+        "tutorial-entry",
+        "tutorial-opening",
+    ] {
+        let scenario = read_scenario(&root.join(format!("examples/s9a5-{name}.json"))).unwrap();
+        let mut values = scenario.inputs;
+        for spec in scenario.steps {
+            let ScenarioStep::Call(mut step) = spec else {
+                panic!("unexpected include")
+            };
+            match step.method.as_str() {
+                "biz" => {
+                    let params = resolve(step.params.take().unwrap(), &values).unwrap();
+                    assert_eq!(params[0], "act");
+                    assert_eq!(params[3], "--contract-version");
+                    let module = params[1].as_str().unwrap().split_once('.').unwrap().0;
+                    let file = root.join(format!("../../contracts/{module}.json"));
+                    let catalog: Value =
+                        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+                    let row = catalog["contracts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|c| {
+                            c["type"] == "action"
+                                && c["id"] == params[1]
+                                && c["contractVersion"] == params[4]
+                        })
+                        .unwrap();
+                    driver_contract::validate(row, &params[2]).unwrap();
+                    let reply = json!({"phase":"dispatched","receipt":{"status":"dispatched","detail":{
+                        "released":true,"releaseInterrupted":false,"binding":{"actionId":params[2]["bindingId"]},
+                        "keyPublished":true}}});
+                    finish_step(step, params, Ok(reply), &mut values).unwrap();
+                    writes += 1;
+                }
+                "close" => {
+                    assert!(scenario.launch.as_ref().unwrap().close_on_failure);
+                    closes += 1;
+                }
+                "info" | "state" | "wait.state" | "wait" | "events" => (),
+                other => panic!("unexpected S9A5 entry {other}"),
+            }
+        }
+    }
+    assert_eq!((writes, closes), (13, 1));
 }

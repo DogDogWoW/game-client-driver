@@ -3,26 +3,14 @@ use crate::{
     roster::Binding,
     window_thread,
 };
-use driver_dnf::{ActionOutcome, ActionPhase, DriverError, DriverResult};
+use dnf_views::dungeon::Choice;
+use driver_api::{ActionOutcome, ActionPhase, DriverError, DriverResult};
 use serde_json::{json, Value};
 
-pub(crate) const EXTENSION: &str = "s9a5.dungeon_catalogue";
 const TABLE: usize = 0x9AF_4CC8;
 const ROW_SIZE: usize = 0x98;
 const SELECT: usize = 0x61F_68F0;
 const CONFIRM: usize = 0x61F_0B10;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Choice {
-    dungeon_id: u32,
-    difficulty_index: u8,
-}
-
-impl Choice {
-    fn value(self) -> Value {
-        json!({"dungeonId": self.dungeon_id, "difficultyIndex": self.difficulty_index})
-    }
-}
 
 struct Catalogue {
     region: u32,
@@ -110,22 +98,41 @@ fn capture(scene: Binding) -> DriverResult<Catalogue> {
 pub(crate) fn catalogue(scene: Binding) -> DriverResult<Value> {
     window_thread::call(move || {
         let snapshot = capture(scene)?;
-        let candidates: Vec<_> = snapshot
-            .rows
-            .into_iter()
-            .map(|(_, choice)| choice.value())
-            .collect();
-        Ok(
-            json!({"regionId":snapshot.region,"selected":snapshot.selected.map(Choice::value),"candidates":candidates}),
-        )
+        Ok(dnf_views::dungeon::catalogue(
+            snapshot.region.into(),
+            snapshot.selected.map(Choice::value),
+            snapshot
+                .rows
+                .into_iter()
+                .map(|(_, choice)| choice.value())
+                .collect(),
+        ))
     })
 }
 
-pub(crate) fn act(
+fn unique_index(snapshot: &Catalogue, dungeon_id: u32) -> DriverResult<usize> {
+    dnf_views::dungeon::unique_index(&snapshot.rows, dungeon_id).map_err(|reason| match reason {
+        dnf_views::MatchError::Missing => DriverError::new(
+            "dungeon_unavailable",
+            "The requested dungeon is not in the current list",
+        ),
+        dnf_views::MatchError::Ambiguous => DriverError::new(
+            "dungeon_ambiguous",
+            "The current list contains duplicate dungeon IDs",
+        ),
+    })
+}
+
+pub(crate) enum Selection {
+    Choose,
+    Enter,
+}
+
+pub(crate) fn apply(
     scene: Binding,
     dungeon_id: u32,
     difficulty_index: u8,
-    confirm: bool,
+    operation: Selection,
 ) -> DriverResult<ActionOutcome> {
     if dungeon_id == 0 || difficulty_index > 5 {
         return Err(DriverError::new(
@@ -149,7 +156,8 @@ pub(crate) fn act(
                 "The native dungeon selector is busy",
             ));
         }
-        let status = if confirm {
+        let index = unique_index(&snapshot, dungeon_id)?;
+        if matches!(operation, Selection::Enter) {
             if snapshot.selected != Some(choice) {
                 return Err(DriverError::new(
                     "selection_mismatch",
@@ -158,47 +166,99 @@ pub(crate) fn act(
             }
             let enter: unsafe extern "system" fn(usize, u8) -> u8 =
                 unsafe { std::mem::transmute(base + CONFIRM) };
-            // Reuse the confirm button's ordinary native route and its entry checks.
-            if unsafe { enter(module, 0) } != 1 {
-                return Err(DriverError::new(
-                    "entry_declined",
-                    "The client did not accept the current selection",
-                ));
-            }
-            ActionPhase::Dispatched
-        } else {
-            if snapshot.selected != Some(choice) {
-                let mut rows = snapshot
-                    .rows
-                    .into_iter()
-                    .filter(|(_, row)| row.dungeon_id == dungeon_id);
-                let (index, _) = rows.next().ok_or_else(|| {
-                    DriverError::new(
-                        "dungeon_unavailable",
-                        "The current list does not contain the requested dungeon",
-                    )
-                })?;
-                if rows.next().is_some() {
-                    return Err(DriverError::new(
-                        "dungeon_ambiguous",
-                        "The current list contains duplicate dungeon IDs",
-                    ));
-                }
-                let select: unsafe extern "system" fn(usize, i32, i32) -> u8 =
-                    unsafe { std::mem::transmute(base + SELECT) };
-                unsafe { select(module, index as i32, i32::from(difficulty_index)) };
-                if capture(scene)?.selected != Some(choice) {
-                    return Err(DriverError::new(
-                        "selection_unobserved",
-                        "The client did not select the requested dungeon and difficulty",
-                    ));
-                }
-            }
-            ActionPhase::Observed
-        };
-        Ok(ActionOutcome {
-            status,
-            detail: json!({"transport":"native_ui","dungeonId":dungeon_id,"difficultyIndex":difficulty_index}),
-        })
+            // A declined request still reached the native confirmation code.
+            return Ok(entry_receipt(choice, unsafe { enter(module, 0) }));
+        }
+        if snapshot.selected == Some(choice) {
+            return Ok(selection_receipt(choice, false, true));
+        }
+        let select: unsafe extern "system" fn(usize, i32, i32) -> u8 =
+            unsafe { std::mem::transmute(base + SELECT) };
+        unsafe { select(module, index as i32, i32::from(difficulty_index)) };
+        let observed = capture(scene).is_ok_and(|current| {
+            current.region == snapshot.region
+                && current.selected == Some(choice)
+                && unique_index(&current, dungeon_id) == Ok(index)
+                && scene.dungeon_selector() == Some(module)
+        });
+        Ok(selection_receipt(choice, true, observed))
     })
+}
+
+fn entry_receipt(choice: Choice, result: u8) -> ActionOutcome {
+    let mut detail = choice.value();
+    detail["transport"] = json!("native_ui");
+    detail["dispatched"] = json!(true);
+    detail["nativeResult"] = json!(result);
+    let status = if result == 1 {
+        ActionPhase::Dispatched
+    } else {
+        detail["code"] = json!("entry_declined");
+        ActionPhase::Rejected
+    };
+    ActionOutcome { status, detail }
+}
+
+fn selection_receipt(choice: Choice, sent: bool, observed: bool) -> ActionOutcome {
+    let mut detail = choice.value();
+    detail["transport"] = json!("native_ui");
+    detail["dispatched"] = json!(sent);
+    let status = if observed {
+        ActionPhase::Observed
+    } else {
+        detail["partial"] = json!(true);
+        detail["code"] = json!("OUTCOME_UNKNOWN");
+        detail["reason"] = json!("selection_unobserved");
+        ActionPhase::Dispatched
+    };
+    ActionOutcome { status, detail }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s9a5_dungeon_dispatch_survives_lost_readback_and_explicit_native_rejection() {
+        let choice = Choice {
+            dungeon_id: 321,
+            difficulty_index: 2,
+        };
+        let lost = selection_receipt(choice, true, false);
+        assert_eq!(lost.status, ActionPhase::Dispatched);
+        assert_eq!(lost.detail["code"], "OUTCOME_UNKNOWN");
+        assert_eq!(lost.detail["partial"], true);
+        assert_eq!(lost.detail["dispatched"], true);
+        assert_eq!(
+            selection_receipt(choice, false, true).detail["dispatched"],
+            false
+        );
+        let declined = entry_receipt(choice, 0);
+        assert_eq!(declined.status, ActionPhase::Rejected);
+        assert_eq!(declined.detail["dispatched"], true);
+        assert_eq!(declined.detail["code"], "entry_declined");
+        assert_eq!(entry_receipt(choice, 1).status, ActionPhase::Dispatched);
+    }
+
+    #[test]
+    fn current_selection_must_still_be_unique_at_confirmation() {
+        for dungeon_id in [31, 2897] {
+            let choice = Choice {
+                dungeon_id,
+                difficulty_index: 5,
+            };
+            let mut list = Catalogue {
+                region: 0,
+                selected: Some(choice),
+                rows: vec![(2, choice)],
+            };
+            assert_eq!(unique_index(&list, dungeon_id), Ok(2));
+            assert!(unique_index(&list, dungeon_id + 1).is_err());
+            list.rows.push((4, choice));
+            assert_eq!(
+                unique_index(&list, dungeon_id).unwrap_err().code,
+                "dungeon_ambiguous"
+            );
+        }
+    }
 }

@@ -1,13 +1,15 @@
 use crate::{
+    client_log::ClientLog,
+    inventory,
     native::{image, pointer, read},
     roster::Binding,
     window_thread, world,
 };
-use driver_dnf::{DriverError, DriverResult};
+use driver_api::{DriverError, DriverResult};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
-pub(crate) const EXTENSION: &str = "s9a5.dungeon_ground_items";
 const ROW_SIZE: usize = 0x18;
 const GROUND_TYPE: u32 = 0x121;
 const GROUND_TABLE: usize = 0x92F_B468;
@@ -127,14 +129,51 @@ fn item(base: usize, row: usize) -> Option<Option<(u32, Value, bool)>> {
     )))
 }
 
-pub(crate) fn query(scene: Binding, dungeon: u32) -> DriverResult<Value> {
-    window_thread::call(move || {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Request {
+    expected_run_id: u64,
+    expected_map_index: u32,
+    expected_visit_id: Option<u64>,
+}
+
+impl Request {
+    fn matches(&self, run: u64, map: u32, visit: u64) -> bool {
+        self.expected_run_id == run
+            && self.expected_map_index == map
+            && self
+                .expected_visit_id
+                .is_none_or(|expected| expected == visit)
+    }
+}
+
+fn changed() -> DriverError {
+    DriverError::new(
+        "room_changed",
+        "The ground sample belongs to another run, map or visit",
+    )
+}
+
+pub(crate) fn query(log: &mut ClientLog, scene: Binding, request: Request) -> DriverResult<Value> {
+    log.refresh();
+    let run = log.dungeon_run().ok_or_else(changed)?;
+    let Some((dungeon, visit, false)) = log.room_progress() else {
+        return Err(changed());
+    };
+    let started = Instant::now();
+    let mut value = window_thread::call(move || {
         let unavailable = || DriverError::new("not_loaded", "S9A5 ground catalogue is unavailable");
         if scene.scene() != Some("dungeon_loading") {
             return Err(unavailable());
         }
         let base = binding().ok_or_else(unavailable)?;
         let current = registry(base, scene).ok_or_else(unavailable)?;
+        if !request.matches(run, current.map, visit) {
+            return Err(changed());
+        }
+        let character = inventory::character_name(current.actor.0)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(unavailable)?;
         let mut rows = BTreeMap::new();
         let mut complete = true;
         for row in (current.begin..current.end).step_by(ROW_SIZE) {
@@ -152,20 +191,44 @@ pub(crate) fn query(scene: Binding, dungeon: u32) -> DriverResult<Value> {
                 None => complete = false,
             }
         }
-        if registry(base, scene) != Some(current) {
+        if registry(base, scene) != Some(current)
+            || inventory::character_name(current.actor.0).as_ref() != Some(&character)
+        {
             return Err(unavailable());
         }
         let items: Vec<_> = rows.into_values().flatten().collect();
         Ok(
             json!({"source":"client_dungeon_ground_objects","coverage":if complete {"complete"} else {"partial"},
-            "dungeonId":dungeon,"mapIndex":current.map,"items":items}),
+            "character":character,"runId":run,"visitId":visit,"dungeonId":dungeon,"mapIndex":current.map,
+            "pickupCandidates":null,"pickupSelection":{"status":"unknown","groundKey":null},
+            "projectedSelectorRange":null,"items":items}),
         )
-    })
+    })?;
+    log.refresh();
+    if log.dungeon_run() != Some(run) || log.room_progress() != Some((dungeon, visit, false)) {
+        return Err(changed());
+    }
+    // Round up: a nonempty sub-millisecond scan is not a zero-age sample.
+    value["captureAgeUpperBoundMs"] = json!(started.elapsed().as_nanos().div_ceil(1_000_000));
+    Ok(value)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{row_count, ROW_SIZE};
+
+    #[test]
+    fn ground_visit_cannot_be_reused_on_the_same_map_or_another_run() {
+        let request = super::Request {
+            expected_run_id: 7,
+            expected_map_index: 21,
+            expected_visit_id: Some(10),
+        };
+        assert!(request.matches(7, 21, 10));
+        for (run, map, visit) in [(7, 21, 11), (7, 20, 10), (8, 21, 10)] {
+            assert!(!request.matches(run, map, visit));
+        }
+    }
 
     #[test]
     fn ground_registry_requires_bounded_aligned_rows() {

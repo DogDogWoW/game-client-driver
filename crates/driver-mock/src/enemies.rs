@@ -1,13 +1,12 @@
-use driver_dnf::{DriverError, DriverResult, Position};
+use dnf_native::{DriverError, DriverResult, Position};
 use serde_json::{json, Value};
 
-pub(super) const READ: &str = "mock.dungeon_room_enemies";
-pub(super) const UPDATE: &str = "mock.update_room_enemy";
 pub(super) const CHANGED: &str = "scene.room_enemies_changed";
 pub(super) const SETTLED: &str = "scene.enemy_death_settled";
 
 #[derive(Debug)]
 struct Enemy {
+    id: String,
     position: Position,
     alive: bool,
     settled: bool,
@@ -20,11 +19,12 @@ pub(super) struct RoomEnemies {
 }
 
 impl RoomEnemies {
-    pub fn new(visit: u64) -> Self {
+    pub fn new(instance: uuid::Uuid, visit: u64) -> Self {
         Self {
             visit,
             revision: 1,
-            enemies: [(24.0, 12.0), (86.0, -18.0)].map(|(x, y)| Enemy {
+            enemies: [(0, 24.0, 12.0), (1, 86.0, -18.0)].map(|(index, x, y)| Enemy {
+                id: format!("mock-enemy-{instance}-{visit}-{index}"),
                 position: Position { x, y },
                 alive: true,
                 settled: false,
@@ -34,9 +34,6 @@ impl RoomEnemies {
 
     pub fn expected(&self, run: u64, room: u32, params: &Value) -> DriverResult<()> {
         let invalid = || DriverError::new("invalid_params", "Expected run, map and visit IDs");
-        if !params.as_object().is_some_and(|fields| fields.len() == 3) {
-            return Err(invalid());
-        }
         let run_id = params["expectedRunId"].as_u64().ok_or_else(invalid)?;
         let map_index = params["expectedMapIndex"].as_u64().ok_or_else(invalid)?;
         let visit_id = params["expectedVisitId"].as_u64().ok_or_else(invalid)?;
@@ -50,14 +47,13 @@ impl RoomEnemies {
         let enemies: Vec<_> = self
             .enemies
             .iter()
-            .enumerate()
-            .map(|(index, enemy)| {
-                json!({"enemyId": Self::id(self.visit, index), "position": enemy.position,
+            .map(|enemy| {
+                json!({"enemyId": enemy.id, "position": enemy.position,
                 "status": if enemy.alive { "alive" } else { "dead" },
                 "settlement": if enemy.settled { "confirmed" } else { "unknown" }})
             })
             .collect();
-        json!({"character":character, "dungeonId":200, "runId":run, "mapIndex":room,
+        json!({"character":character, "dungeonId":crate::DUNGEON_ID, "runId":run, "mapIndex":room,
             "visitId":self.visit, "revision":self.revision, "coverage":"complete",
             "aliveCount":self.enemies.iter().filter(|enemy| enemy.alive).count(), "enemies":enemies})
     }
@@ -73,9 +69,7 @@ impl RoomEnemies {
         let enemy = self
             .enemies
             .iter_mut()
-            .enumerate()
-            .find(|(index, _)| Self::id(self.visit, *index) == id)
-            .map(|(_, enemy)| enemy)
+            .find(|enemy| enemy.id == id)
             .ok_or_else(|| {
                 DriverError::new("room_mismatch", "Enemy is outside the current room visit")
             })?;
@@ -114,9 +108,5 @@ impl RoomEnemies {
             self.revision += 1;
         }
         changed
-    }
-
-    fn id(visit: u64, index: usize) -> String {
-        format!("mock-enemy-{visit}-{index}")
     }
 }

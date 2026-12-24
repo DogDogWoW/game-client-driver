@@ -1,9 +1,9 @@
 {
-  "inputs": {"petInventoryExtension":"REPLACE_WITH_ADVERTISED_EXTENSION_pet_inventory","petSupplySlot":"pet:216","petSupplyId":24,"petSupplyBefore":110,"petSupplyAfter":109},
+  "inputs": {"petSupplySlot":"pet:216","petSupplyId":24,"petSupplyBefore":110,"petSupplyAfter":109},
   "steps": [
     {"method":"state.read","params":{"paths":["/character"]},"capture":{"petSupplyOwner":"/values/~1character","petSupplyCursor":"/cursor"}},
-    {"method":"extension","params":{"name":{"$ref":"petInventoryExtension"},"args":{"slots":[{"$ref":"petSupplySlot"}]}},"assert":[{"path":"/status","equals":"loaded"},{"path":"/character","equals":{"$ref":"petSupplyOwner"}},{"path":"/slots/0/itemId","equals":{"$ref":"petSupplyId"}},{"path":"/slots/0/count","equals":{"$ref":"petSupplyBefore"}}]},
+    {"method":"biz","params":["query","inventory.pet_slots",{"slots":[{"$ref":"petSupplySlot"}]},"--contract-version","1.0"],"assert":[{"path":"/value/status","equals":"loaded"},{"path":"/value/character","equals":{"$ref":"petSupplyOwner"}},{"path":"/value/slots/0/itemId","equals":{"$ref":"petSupplyId"}},{"path":"/value/slots/0/count","equals":{"$ref":"petSupplyBefore"}}]},
     {"method":"wait","params":{"cursor":{"$ref":"petSupplyCursor"},"kinds":["inventory.slot_changed"],"data":{"character":{"$ref":"petSupplyOwner"},"container":"pet","category":"pet_supplies","slot":{"$ref":"petSupplySlot"},"before":{"itemId":{"$ref":"petSupplyId"},"count":{"$ref":"petSupplyBefore"}},"after":{"itemId":{"$ref":"petSupplyId"},"count":{"$ref":"petSupplyAfter"}}},"timeoutMs":60000},"assert":[{"path":"/event/category","equals":"inventory"},{"path":"/event/data/changed","equals":["count"]}]},
-    {"method":"extension","params":{"name":{"$ref":"petInventoryExtension"},"args":{"slots":[{"$ref":"petSupplySlot"}]}},"assert":[{"path":"/character","equals":{"$ref":"petSupplyOwner"}},{"path":"/slots/0/itemId","equals":{"$ref":"petSupplyId"}},{"path":"/slots/0/count","equals":{"$ref":"petSupplyAfter"}}]}
+    {"method":"biz","params":["query","inventory.pet_slots",{"slots":[{"$ref":"petSupplySlot"}]},"--contract-version","1.0"],"assert":[{"path":"/value/character","equals":{"$ref":"petSupplyOwner"}},{"path":"/value/slots/0/itemId","equals":{"$ref":"petSupplyId"}},{"path":"/value/slots/0/count","equals":{"$ref":"petSupplyAfter"}}]}
   ]
 }

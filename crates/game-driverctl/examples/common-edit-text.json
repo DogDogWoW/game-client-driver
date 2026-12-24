@@ -2,9 +2,9 @@
   "inputs": {"existingText":"搜索","newText":"装备😀"},
   "steps": [
     {"method":"ui.find","params":{"name":{"$ref":"existingText"},"role":"input","visible":true,"enabled":true},"capture":{"editNode":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"set_text","node":{"$ref":"editNode"},"text":{"$ref":"newText"}}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/readbackMatched","equals":true}]},
+    {"method":"biz","params":["act","ui.set_text",{"node":{"$ref":"editNode"},"text":{"$ref":"newText"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"},{"path":"/receipt/detail/readbackMatched","equals":true}]},
     {"method":"ui.read","params":{"nodeId":{"$ref":"editNode"}},"assert":[{"path":"/value","equals":{"$ref":"newText"}}]},
-    {"method":"act","params":{"action":{"kind":"set_text","node":{"$ref":"editNode"},"text":""}},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"biz","params":["act","ui.set_text",{"node":{"$ref":"editNode"},"text":""},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"}]},
     {"method":"ui.read","params":{"nodeId":{"$ref":"editNode"}},"assert":[{"path":"/value","equals":""}]}
   ]
 }

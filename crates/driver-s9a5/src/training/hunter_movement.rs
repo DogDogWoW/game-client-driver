@@ -1,6 +1,7 @@
 //! S9A5 training snapshots only. Keep the requested horizontal speed separate
 //! from the velocity actually held by the actor's coordinate provider.
 use super::{pointer, read, word};
+use dnf_actor_sample::{speed_parts, MotionLayout};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -28,28 +29,17 @@ fn layout(base: usize) -> bool {
     }) == Some(base)
 }
 
-fn axes(raw: &[u8], offset: usize) -> Option<[f32; 3]> {
-    let value = |i: usize| -> Option<f32> {
-        let f = f32::from_le_bytes(raw.get(i..i + 4)?.try_into().ok()?);
-        f.is_finite().then_some(f)
-    };
-    Some([value(offset)?, value(offset + 4)?, value(offset + 8)?])
-}
-
-fn motion_axes(base: usize, raw: &[u8]) -> Option<([f32; 3], [f32; 3])> {
+fn motion_layout(base: usize, raw: &[u8]) -> Option<MotionLayout> {
     let table = usize::from_le_bytes(raw.get(..8)?.try_into().ok()?);
-    let (pos, speed) = match table.checked_sub(base)? {
-        INLINE => (8, 0x20),
-        EXTERNAL => (0x45, 0x51),
-        _ => return None,
-    };
-    Some((axes(raw, pos)?, axes(raw, speed)?))
+    match table.checked_sub(base)? {
+        INLINE => Some(MotionLayout::Inline),
+        EXTERNAL => Some(MotionLayout::External),
+        _ => None,
+    }
 }
 
 fn decode(base: usize, raw: &[u8]) -> Option<Value> {
-    let (position, velocity) = motion_axes(base, raw)?;
-    let z = i32::from_le_bytes(raw.get(0x34..0x38)?.try_into().ok()?);
-    Some(json!({"position":position, "velocity":velocity, "accelerationZ":z}))
+    motion_layout(base, raw)?.decode(raw)
 }
 
 // +4a38 drives horizontal movement. The adjacent value is the speed sent
@@ -111,41 +101,14 @@ fn jump_parts(base: usize, stats: usize) -> Option<Value> {
         return None;
     }
     let scale = f32::from_le_bytes(read(base + 0xc0915f0)?);
-    driver_dnf::training_jump(&read(stats.checked_add(0x1ac)?)?, scale)
-}
-
-// The native stat totals precede the skill's animation weighting.
-fn speed_parts(data: &[u8; 44], alternate: bool) -> Option<Value> {
-    let int = |i: usize| Some(i32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?));
-    let float = |i: usize| {
-        let n = f32::from_bits(int(i)? as u32);
-        n.is_finite().then_some(n)
-    };
-    let (movement, move_rate, move_extra) = (int(0)?, float(4)?, float(36)?);
-    let (attack, attack_rate, attack_extra) = (int(12)?, float(16)?, float(40)?);
-    let total = |base: i32, rate: f32, extra: f32| {
-        let value = base as f32 * (rate + extra);
-        (base > 0 && value.is_finite()).then_some((value as i32).max(1))
-    };
-    Some(json!({
-        "alternate": alternate,
-        "attack": [attack, attack_rate, attack_extra],
-        "movement": [movement, move_rate, move_extra],
-        "attackLimit": float(20),
-        "movementLimit": float(8),
-        "attackPermille": total(attack, attack_rate, attack_extra)?,
-        "movePermille": total(movement, move_rate, move_extra)?,
-    }))
+    dnf_native::training_jump(&read(stats.checked_add(0x1ac)?)?, scale)
 }
 
 pub(crate) fn projectile_position(base: usize, actor: (usize, usize)) -> Option<Value> {
     if !layout(base) { return None; }
     let (_, _, provider) = coordinates(actor)?;
     let raw = read::<0x51>(provider)?;
-    let offset = match usize::from_le_bytes(raw[..8].try_into().ok()?).checked_sub(base)? {
-        INLINE => 8, EXTERNAL => 0x45, _ => return None,
-    };
-    Some(json!(axes(&raw, offset)?))
+    Some(json!(motion_layout(base, &raw)?.position(&raw)?))
 }
 
 fn coordinates(actor: (usize, usize)) -> Option<(usize, usize, usize)> {
@@ -172,7 +135,8 @@ fn coordinates(actor: (usize, usize)) -> Option<(usize, usize, usize)> {
 pub(crate) fn air_before(base: usize, actor: (usize, usize)) -> Option<[f32; 2]> {
     if word(actor.0.checked_add(0x4964)?)? != 6 || !layout(base) || super::career(base, actor)? != (16, 4) { return None; }
     let source = coordinates(actor)?;
-    let (position, velocity) = motion_axes(base, &read::<0x5d>(source.2)?)?;
+    let raw = read::<0x5d>(source.2)?;
+    let (position, velocity) = motion_layout(base, &raw)?.axes(&raw)?;
     (coordinates(actor)? == source && word(actor.0.checked_add(0x4964)?)? == 6)
         .then_some([position[2], velocity[2]])
 }
@@ -197,17 +161,13 @@ pub(crate) fn held(base: usize, actor: (usize, usize), state: u32) -> Option<(Op
     }
     let (_, _, provider) = coordinates(actor)?;
     let raw = read::<0x51>(provider)?;
-    let offset = match usize::from_le_bytes(raw[..8].try_into().ok()?).checked_sub(base)? {
-        INLINE => 8,
-        EXTERNAL => 0x45,
-        _ => return None,
-    };
+    let layout = motion_layout(base, &raw)?;
     let phase = match state {
         8 => combo_step(base, actor.0),
         135..=164 => Some(word(actor.0.checked_add(0x10bbc)?)?),
         _ => None,
     };
-    (word(actor.0.checked_add(0x4964)?)? == state).then_some((phase, axes(&raw, offset)?))
+    (word(actor.0.checked_add(0x4964)?)? == state).then_some((phase, layout.position(&raw)?))
 }
 
 pub(crate) fn sample(base: usize, actor: (usize, usize), table: usize, vigilante: bool) -> Option<Value> {

@@ -2,10 +2,10 @@
   "inputs": {"checkboxText":"启用选项","sliderValue":37},
   "steps": [
     {"method":"ui.find","params":{"role":"button","name":{"$ref":"checkboxText"},"visible":true},"capture":{"checkNode":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"set_checked","node":{"$ref":"checkNode"},"checked":true}},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"biz","params":["act","ui.set_checked",{"node":{"$ref":"checkNode"},"checked":true},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"}]},
     {"method":"ui.read","params":{"nodeId":{"$ref":"checkNode"}},"assert":[{"path":"/checked","equals":true}]},
     {"method":"ui.find","params":{"role":"slider","visible":true},"capture":{"sliderNode":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"set_value","node":{"$ref":"sliderNode"},"value":{"$ref":"sliderValue"}}},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"biz","params":["act","ui.set_value",{"node":{"$ref":"sliderNode"},"value":{"$ref":"sliderValue"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"}]},
     {"method":"ui.read","params":{"nodeId":{"$ref":"sliderNode"}},"assert":[{"path":"/value","equals":{"$ref":"sliderValue"}}]}
   ]
 }

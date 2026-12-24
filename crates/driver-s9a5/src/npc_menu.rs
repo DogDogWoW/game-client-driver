@@ -1,9 +1,9 @@
 use crate::{
     native::{image, pointer, read},
-    roster::Binding,
+    roster::{reference, Binding},
     window_thread, world,
 };
-use driver_dnf::{ApiVersion, DriverError, DriverResult, Extension};
+use driver_api::{DriverError, DriverResult};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
 
@@ -16,18 +16,6 @@ const NPC_TABLE: usize = 0x92F_E1B0;
 const MENU_TABLE: usize = 0x9AC_15A8;
 const OPEN_MENU: usize = 0x5ED_2FC0;
 const SELECT_ACTION: usize = 0x5EB_F710;
-
-pub(crate) const LIST: &str = "s9a5.town_npcs";
-pub(crate) const OPEN: &str = "s9a5.open_npc_menu";
-pub(crate) const MENU: &str = "s9a5.npc_menu";
-pub(crate) const SELECT: &str = "s9a5.select_npc_menu_action";
-
-enum Request {
-    List,
-    Open(u32),
-    Read(u32),
-    Select(u32, u32),
-}
 
 #[derive(Clone, Copy)]
 struct Npc {
@@ -56,109 +44,141 @@ pub(crate) fn supported() -> bool {
     world::supported() && layout().is_some()
 }
 
-pub(crate) fn extensions() -> [Extension; 4] {
-    let make = |name: &str, params, required| Extension {
-        name: name.into(),
-        version: ApiVersion::V1,
-        params,
-        result: json!({"type":"object","required":required}),
-    };
-    let npc = json!({"type":"object","additionalProperties":false,"required":["npcId"],
-        "properties":{"npcId":{"type":"integer","minimum":1}}});
-    let mut selection = npc.clone();
-    selection["required"] = json!(["npcId", "action"]);
-    selection["properties"]["action"] = json!({"type":"integer","minimum":0});
-    [
-        make(
-            LIST,
-            json!({"type":"object","additionalProperties":false}),
-            json!(["npcs"]),
-        ),
-        make(OPEN, npc.clone(), json!(["npcId", "status"])),
-        make(MENU, npc, json!(["npcId", "category", "actions"])),
-        make(SELECT, selection, json!(["npcId", "action", "status"])),
-    ]
+fn town(binding: Binding) -> DriverResult<(usize, (usize, usize), Vec<Npc>)> {
+    let base = layout()
+        .filter(|_| binding.scene() == Some("town"))
+        .ok_or_else(unavailable)?;
+    let owner = world::player_actor(base).ok_or_else(unavailable)?;
+    let npcs = town_npcs(base).ok_or_else(unavailable)?;
+    if world::player_actor(base) != Some(owner) || binding.scene() != Some("town") {
+        return Err(unavailable());
+    }
+    Ok((base, owner, npcs))
 }
 
-pub(crate) fn invoke(name: &str, binding: Binding, params: Value) -> DriverResult<Value> {
-    let args = params.as_object().ok_or_else(invalid_params)?;
-    let number = |key: &str| {
-        args.get(key)
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-    };
-    let npc = || {
-        number("npcId")
-            .filter(|&id| id != 0)
-            .ok_or_else(invalid_params)
-    };
-    let request = match (name, args.len()) {
-        (LIST, 0) => Request::List,
-        (OPEN, 1) => Request::Open(npc()?),
-        (MENU, 1) => Request::Read(npc()?),
-        (SELECT, 2) => Request::Select(npc()?, number("action").ok_or_else(invalid_params)?),
-        _ => return Err(invalid_params()),
-    };
+fn npc_ref(epoch: u64, owner: (usize, usize), npc: Npc) -> String {
+    reference("npc", epoch, (owner, npc.id, npc.owner, npc.object))
+}
 
+pub(crate) fn list(binding: Binding, epoch: u64) -> DriverResult<Value> {
     window_thread::call(move || {
-        let base = layout()
-            .filter(|_| binding.scene() == Some("town"))
-            .ok_or_else(unavailable)?;
-        let npcs = town_npcs(base).ok_or_else(unavailable)?;
-        if matches!(request, Request::List) {
-            let values: Vec<_> = npcs
-                .iter()
-                .map(|npc| {
-                    json!({"npcId":npc.id,
-                "position":world::object_position(base, npc.object)})
-                })
-                .collect();
-            return Ok(json!({"npcs":values}));
+        let (base, owner, npcs) = town(binding)?;
+        let values: Vec<_> = npcs
+            .into_iter()
+            .map(|npc| {
+                json!({"npcId":npc.id,
+           "npcRef":npc_ref(epoch,owner,npc), "position":world::object_position(base,npc.object)})
+            })
+            .collect();
+        Ok(json!({"npcs":values}))
+    })
+}
+
+fn unique(npcs: &[Npc], id: u32) -> DriverResult<Npc> {
+    dnf_views::unique(npcs.iter().copied().filter(|npc| npc.id == id)).map_err(|_| {
+        DriverError::new(
+            "npc_unavailable",
+            "The NPC is not unique in the current town",
+        )
+    })
+}
+
+pub(crate) fn open(binding: Binding, epoch: u64, id: u32, expected: String) -> DriverResult<Value> {
+    window_thread::call(move || {
+        let (base, owner, npcs) = town(binding)?;
+        let npc = unique(&npcs, id)?;
+        if npc_ref(epoch, owner, npc) != expected {
+            return Err(DriverError::new(
+                "stale_context",
+                "The NPC or current town changed",
+            ));
         }
-        let id = match request {
-            Request::Open(id) | Request::Read(id) | Request::Select(id, _) => id,
-            Request::List => unreachable!(),
-        };
-        let mut matches = npcs.iter().filter(|npc| npc.id == id);
-        let npc = matches
-            .next()
-            .filter(|_| matches.next().is_none())
-            .ok_or_else(|| {
-                DriverError::new(
-                    "npc_unavailable",
-                    "The NPC is not unique in the current S9A5 town",
-                )
-            })?;
-        let menu = pointer(base + POPUP_MANAGER)
-            .and_then(|manager| pointer(manager + 0xb0))
-            .filter(|&object| pointer(object) == Some(base + MENU_TABLE))
-            .ok_or_else(unavailable)?;
-        if matches!(request, Request::Open(_)) {
-            let open: unsafe extern "system" fn(usize, usize, u8) =
-                unsafe { std::mem::transmute(base + OPEN_MENU) };
-            unsafe { open(menu, npc.object, 0) };
-            return Ok(json!({"npcId":id,"status":"dispatched"}));
-        }
-        if pointer(menu + 0x30) != Some(npc.owner)
-            || pointer(menu + 0x38) != Some(npc.object + 0x30)
-        {
-            return Err(menu_unavailable());
-        }
-        let (category, actions) = menu_actions(menu).ok_or_else(menu_unavailable)?;
-        if let Request::Select(_, action) = request {
-            if !actions.contains(&action) {
-                return Err(DriverError::new(
-                    "action_unavailable",
-                    "The action is not in the current NPC menu",
-                ));
-            }
-            let select: unsafe extern "system" fn(usize, u32) =
-                unsafe { std::mem::transmute(base + SELECT_ACTION) };
-            unsafe { select(menu, action) };
-            Ok(json!({"npcId":id,"action":action,"status":"dispatched"}))
-        } else {
-            Ok(json!({"npcId":id,"category":category,"actions":actions}))
-        }
+        let menu = menu_object(base)?;
+        let open: unsafe extern "system" fn(usize, usize, u8) =
+            unsafe { std::mem::transmute(base + OPEN_MENU) };
+        unsafe { open(menu, npc.object, 0) };
+        Ok(json!({"npcId":id,"npcRef":expected,"dispatched":true,"menuAction":null}))
+    })
+}
+
+fn menu_object(base: usize) -> DriverResult<usize> {
+    pointer(base + POPUP_MANAGER)
+        .and_then(|manager| pointer(manager + 0xb0))
+        .filter(|&object| pointer(object) == Some(base + MENU_TABLE))
+        .ok_or_else(unavailable)
+}
+
+struct Menu {
+    base: usize,
+    address: usize,
+    category: Option<i32>,
+    actions: Vec<u32>,
+    reference: String,
+}
+
+fn current_menu(binding: Binding, epoch: u64, id: u32) -> DriverResult<Menu> {
+    let (base, owner, npcs) = town(binding)?;
+    let npc = unique(&npcs, id)?;
+    let menu = menu_object(base)?;
+    if pointer(menu + 0x30) != Some(npc.owner) || pointer(menu + 0x38) != Some(npc.object + 0x30) {
+        return Err(menu_unavailable());
+    }
+    let (category, actions) = menu_actions(menu).ok_or_else(menu_unavailable)?;
+    let reference = reference(
+        "menu",
+        epoch,
+        (
+            owner, npc.id, npc.owner, npc.object, menu, category, &actions,
+        ),
+    );
+    Ok(Menu {
+        base,
+        address: menu,
+        category,
+        actions,
+        reference,
+    })
+}
+
+pub(crate) fn menu(binding: Binding, epoch: u64, id: u32) -> DriverResult<Value> {
+    window_thread::call(move || {
+        let menu = current_menu(binding, epoch, id)?;
+        Ok(
+            json!({"npcId":id,"menuRef":menu.reference,"category":menu.category,"actions":menu.actions}),
+        )
+    })
+}
+
+fn validate_selection(menu: &Menu, expected: &str, option: u32) -> DriverResult<()> {
+    if menu.reference != expected {
+        return Err(DriverError::new(
+            "stale_context",
+            "The NPC menu has changed",
+        ));
+    }
+    if !menu.actions.contains(&option) {
+        return Err(DriverError::new(
+            "action_unavailable",
+            "The selected option is not in the current NPC menu",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn select(
+    binding: Binding,
+    epoch: u64,
+    id: u32,
+    expected: String,
+    option: u32,
+) -> DriverResult<Value> {
+    window_thread::call(move || {
+        let menu = current_menu(binding, epoch, id)?;
+        validate_selection(&menu, &expected, option)?;
+        let select: unsafe extern "system" fn(usize, u32) =
+            unsafe { std::mem::transmute(menu.base + SELECT_ACTION) };
+        unsafe { select(menu.address, option) };
+        Ok(json!({"npcId":id,"menuRef":expected,"optionId":option,"dispatched":true}))
     })
 }
 
@@ -242,14 +262,39 @@ fn word(address: usize) -> Option<u32> {
     read(address).map(u32::from_le_bytes)
 }
 
-fn invalid_params() -> DriverError {
-    DriverError::new("invalid_params", "Invalid S9A5 NPC menu parameters")
-}
-
 fn unavailable() -> DriverError {
     DriverError::new("not_loaded", "The S9A5 town NPCs are unavailable")
 }
 
 fn menu_unavailable() -> DriverError {
     DriverError::new("not_loaded", "Open the requested S9A5 NPC menu first")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s9a5_npc_matches_unique_current_target_and_menu_option() {
+        let npc = Npc {
+            id: 9,
+            object: 1,
+            owner: 3,
+        };
+        assert!(unique(&[npc], 9).is_ok());
+        assert!(unique(&[npc, npc], 9).is_err());
+        assert!(unique(&[npc], 8).is_err());
+        let menu = Menu {
+            base: 0,
+            address: 0,
+            reference: "current".into(),
+            category: None,
+            actions: vec![0, 40],
+        };
+        assert!(validate_selection(&menu, "current", 0).is_ok());
+        assert!(validate_selection(&menu, "current", 40).is_ok());
+        assert!(validate_selection(&menu, "current", 3).is_err());
+        assert!(validate_selection(&menu, "changed", 40).is_err());
+        assert_ne!(npc_ref(0, (10, 2), npc), npc_ref(0, (10, 3), npc));
+    }
 }

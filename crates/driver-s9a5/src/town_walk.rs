@@ -5,18 +5,17 @@ use crate::{
     roster::Binding,
     window_thread, world,
 };
-use driver_dnf::{ApiVersion, DriverError, DriverResult, Extension};
-use serde_json::{Value, json};
+use dnf_native::{ActionOutcome, ActionPhase, Direction, DriverError, DriverResult};
+use serde_json::{json, Value};
 use std::{
     sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
-pub(crate) const NAME: &str = "s9a5.town_walk";
 const INPUT_TABLE: usize = 0x9b05b88;
 const QUERY: usize = 0x624d3b0;
 const X_GROUP: usize = 0xc601a00;
@@ -24,32 +23,17 @@ const Y_GROUP: usize = 0xc601a20;
 const NO_INPUT: i32 = -1;
 const ENTRIES: usize = 34; // RTTI locator followed by the 33 virtual methods.
 
-pub(crate) fn extension() -> Extension {
-    Extension {
-        name: NAME.into(),
-        version: ApiVersion::V1,
-        params: json!({"type":"object","additionalProperties":false,"required":["direction","durationMs"],
-            "properties":{"direction":{"enum":["left","right","up","down"]},
-            "durationMs":{"type":"integer","minimum":1,"maximum":2000}}}),
-        result: json!({"type":"object","required":["status","transport","appliedFrames","heldMs","released","releaseInterrupted"]}),
-    }
-}
-
-fn params(value: &Value) -> Option<(i32, Duration)> {
-    if value.as_object()?.len() != 2 {
-        return None;
-    }
-    let key = match value.get("direction")?.as_str()? {
-        "up" => 0,
-        "down" => 1,
-        "left" => 2,
-        "right" => 3,
+fn movement(direction: Direction, ms: u32) -> Option<(i32, Duration)> {
+    let key = match direction {
+        Direction::Up => 0,
+        Direction::Down => 1,
+        Direction::Left => 2,
+        Direction::Right => 3,
         _ => return None,
     };
-    let ms = value.get("durationMs")?.as_u64()?;
     (1..=2000)
         .contains(&ms)
-        .then(|| (key, Duration::from_millis(ms)))
+        .then(|| (key, Duration::from_millis(ms.into())))
 }
 
 fn group(base: usize, offset: usize, expected: [i32; 2]) -> Option<()> {
@@ -146,6 +130,7 @@ struct Walk {
     duration: Duration,
     applied: u32,
     interrupted: bool,
+    stop: Arc<AtomicBool>,
     during: Option<Value>,
 }
 
@@ -184,6 +169,7 @@ unsafe extern "system" fn query(model: usize, list: usize) -> i32 {
     if w.model != model || w.thread != unsafe { GetCurrentThreadId() } {
         return original;
     }
+    w.interrupted |= w.stop.load(Ordering::Acquire);
     if w.interrupted || w.started.elapsed() >= w.duration {
         // The object is still alive on its own query stack. Release even if
         // the separate window message for the receipt has not run yet.
@@ -208,8 +194,13 @@ unsafe extern "system" fn query(model: usize, list: usize) -> i32 {
     result
 }
 
-pub(crate) fn walk(scene: Binding, args: Value) -> DriverResult<Value> {
-    let (key, duration) = params(&args).ok_or_else(|| {
+pub(crate) fn walk(
+    scene: Binding,
+    direction: Direction,
+    duration_ms: u32,
+    stop: Arc<AtomicBool>,
+) -> DriverResult<ActionOutcome> {
+    let (key, duration) = movement(direction, duration_ms).ok_or_else(|| {
         DriverError::new(
             "invalid_params",
             "Expected a cardinal direction and durationMs in 1..=2000",
@@ -217,6 +208,7 @@ pub(crate) fn walk(scene: Binding, args: Value) -> DriverResult<Value> {
     })?;
     let unavailable =
         || DriverError::new("not_loaded", "Native town direction input is unavailable");
+    let signal = stop.clone();
     let start = window_thread::call(move || {
         let b = image().ok_or_else(unavailable)?;
         let actor = world::town_actor(b)
@@ -228,16 +220,6 @@ pub(crate) fn walk(scene: Binding, args: Value) -> DriverResult<Value> {
             .and_then(|_| group(b, Y_GROUP, [0, 1]))
             .ok_or_else(unavailable)?;
         let mut active = ACTIVE.lock().map_err(|_| unavailable())?;
-        // A prior caller may have lost its receipt after the time limit.
-        if let Some(old) = active
-            .as_ref()
-            .filter(|w| w.started.elapsed() >= w.duration)
-        {
-            if old.model == model && pointer(model) == Some(m.table()) {
-                swap(model, m.table(), b + INPUT_TABLE);
-            }
-            *active = None;
-        }
         if active.is_some()
             || pointer(model) != Some(b + INPUT_TABLE)
             || [X_GROUP, Y_GROUP]
@@ -245,6 +227,9 @@ pub(crate) fn walk(scene: Binding, args: Value) -> DriverResult<Value> {
                 .any(|g| unsafe { (m.original)(model, b + g) } != NO_INPUT)
         {
             return Err(DriverError::new("busy", "Town movement input is occupied"));
+        }
+        if signal.load(Ordering::Acquire) {
+            return Ok(None);
         }
         let started = Instant::now();
         if !swap(model, b + INPUT_TABLE, m.table()) {
@@ -260,11 +245,22 @@ pub(crate) fn walk(scene: Binding, args: Value) -> DriverResult<Value> {
             duration,
             applied: 0,
             interrupted: false,
+            stop: signal,
             during: None,
         });
-        Ok(started)
-    })?;
-    std::thread::sleep(duration.saturating_sub(start.elapsed()));
+        Ok(Some(started))
+    })
+    .inspect_err(|_| stop.store(true, Ordering::Release))?;
+    let Some(start) = start else {
+        return Ok(crate::input_task::cancelled_before_input());
+    };
+    while start.elapsed() < duration && !stop.load(Ordering::Acquire) {
+        std::thread::sleep(
+            duration
+                .saturating_sub(start.elapsed())
+                .min(Duration::from_millis(16)),
+        );
+    }
     // The callback automatically yields at the deadline even when window dispatch is delayed.
     window_thread::call(move || {
         let m = METHODS.get().ok_or_else(unavailable)?;
@@ -272,36 +268,43 @@ pub(crate) fn walk(scene: Binding, args: Value) -> DriverResult<Value> {
         let w = active
             .take_if(|w| w.started == start)
             .ok_or_else(unavailable)?;
-        if controller(m.base) != Some(w.model)
-            || (pointer(w.model) != Some(m.base + INPUT_TABLE)
-                && !swap(w.model, m.table(), m.base + INPUT_TABLE))
-        {
-            return Err(DriverError::new(
-                "outcome_unknown",
-                "Town direction expired but controller restoration could not be confirmed",
-            ));
+        let released = controller(m.base) == Some(w.model)
+            && (pointer(w.model) == Some(m.base + INPUT_TABLE)
+                || swap(w.model, m.table(), m.base + INPUT_TABLE));
+        let interrupted =
+            w.interrupted || w.stop.load(Ordering::Acquire) || !eligible(w.scene, m.base, w.actor);
+        let dispatched = w.applied > 0;
+        let mut detail = json!({"transport":"native_town_direction","dispatched":dispatched,
+            "heldMs":start.elapsed().min(duration).as_millis() as u64,"appliedFrames":w.applied,
+            "released":released,"during":w.during,"releaseInterrupted":interrupted});
+        if !released {
+            detail["code"] = json!("OUTCOME_UNKNOWN");
+            detail["partial"] = json!(true);
+        } else if !dispatched {
+            detail["notExecuted"] = json!(true);
         }
-        Ok(
-            json!({"status":if w.applied>0{"dispatched"}else{"rejected"},"transport":"native_town_direction",
-            "heldMs":start.elapsed().as_millis() as u64,"appliedFrames":w.applied,"released":true,
-            "during":w.during,"releaseInterrupted":w.interrupted || !eligible(w.scene,m.base,w.actor)}),
-        )
+        Ok(ActionOutcome {
+            status: if !dispatched && released {
+                ActionPhase::Rejected
+            } else {
+                ActionPhase::Dispatched
+            },
+            detail,
+        })
     })
+    .map_err(|_| crate::modules::unknown("Town controller restoration was not confirmed"))
 }
 
 #[test]
 fn town_walk_preserves_other_axes_physical_input_and_timeout() {
     let hold = Duration::from_millis(250);
     for (name, key, axis) in [
-        ("up", 0, Y_GROUP),
-        ("down", 1, Y_GROUP),
-        ("left", 2, X_GROUP),
-        ("right", 3, X_GROUP),
+        (Direction::Up, 0, Y_GROUP),
+        (Direction::Down, 1, Y_GROUP),
+        (Direction::Left, 2, X_GROUP),
+        (Direction::Right, 3, X_GROUP),
     ] {
-        assert_eq!(
-            params(&json!({"direction":name,"durationMs":250})),
-            Some((key, hold))
-        );
+        assert_eq!(movement(name, 250), Some((key, hold)));
         assert_eq!(direction(key, axis, -1, Duration::ZERO, hold), key);
         assert_eq!(direction(key, axis, -1, hold, hold), -1);
         assert_eq!(direction(key, axis, 9, Duration::ZERO, hold), 9);
@@ -316,6 +319,6 @@ fn town_walk_preserves_other_axes_physical_input_and_timeout() {
             -1
         );
     }
-    assert!(params(&json!({"direction":"down","durationMs":0})).is_none());
-    assert!(params(&json!({"direction":"up","durationMs":250,"other":0})).is_none());
+    assert!(movement(Direction::Down, 0).is_none());
+    assert!(movement(Direction::UpRight, 250).is_none());
 }

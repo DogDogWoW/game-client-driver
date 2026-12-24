@@ -1,14 +1,14 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"panel.read","params":{"panel":"skillbar","slots":["0"],"fields":["skillId","binding","hasBinding"]},"capture":{"beforeRebind":"/cursor"},"assert":[{"path":"/slots/0/binding","equals":"A"}]},
-    {"method":"extension","params":{"name":"mock.set_skill_binding","args":{"slot":0,"binding":"Z"}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"biz","params":["act","fixture.set_skill_binding",{"slot":0,"binding":"Z"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":true}]},
     {"method":"wait","params":{"kinds":["skill.binding_changed"],"cursor":{"$ref":"beforeRebind"},"data":{"slot":"0","bindingId":"I21","before":{"binding":"A"},"after":{"binding":"Z","hasBinding":true}},"timeoutMs":3000},"capture":{"rebound":"/event/eventSeq"}},
-    {"method":"extension","params":{"name":"mock.set_skill_binding","args":{"slot":0,"binding":"Z"}},"assert":[{"path":"/changed","equals":false}]},
+    {"method":"biz","params":["act","fixture.set_skill_binding",{"slot":0,"binding":"Z"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":false}]},
     {"method":"events","params":{"kinds":["skill.binding_changed"],"cursor":{"$ref":"rebound"}},"assert":[{"path":"/events","equals":[]}]},
-    {"method":"extension","params":{"name":"mock.set_skill_binding","args":{"slot":0,"binding":null}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"biz","params":["act","fixture.set_skill_binding",{"slot":0,"binding":null},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":true}]},
     {"method":"wait","params":{"categories":["skill"],"cursor":{"$ref":"rebound"},"data":{"slot":"0","before":{"binding":"Z"},"after":{"binding":null,"hasBinding":false}},"timeoutMs":3000},"assert":[{"path":"/event/kind","equals":"skill.binding_changed"}]},
     {"method":"panel.read","params":{"panel":"skillbar","slots":["0"],"fields":["skillId","binding","hasBinding"]},"assert":[{"path":"/slots/0/skillId","equals":258},{"path":"/slots/0/binding","equals":null},{"path":"/slots/0/hasBinding","equals":false}]},
-    {"method":"act","params":{"action":{"kind":"cast_skill","skillId":258}},"expect_error":"skill_unbound"}
+    {"method":"biz","params":["act","combat.cast_skill",{"skillId":258},"--contract-version","1.0"],"expect_error":"skill_unbound"}
   ]
 }

@@ -4,7 +4,8 @@ use crate::{
     roster::Binding,
     world::{self, DungeonCell},
 };
-use driver_dnf::{DriverError, DriverResult, Position};
+use dnf_native::Position;
+use driver_api::{DriverError, DriverResult};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,9 +52,11 @@ pub(crate) struct CombatSample {
     pub(crate) player_hp: i64,
     pub(crate) revival_window: Option<RevivalWindow>,
     pub(crate) player_object: usize,
+    pub(crate) player_owner: usize,
     pub(crate) single_player: bool,
     pub(crate) enemies: Vec<Enemy>,
     pub(crate) scripted_enemies: Vec<Enemy>,
+    pub(crate) scripted_complete: bool,
 }
 
 pub(crate) fn supported() -> bool {
@@ -231,6 +234,7 @@ fn sample_stage(base: usize, binding: Binding, include_scripted: bool, stage: &m
     let mut seen = BTreeSet::new();
     let mut enemies = Vec::new();
     let mut scripted_enemies = BTreeMap::new();
+    let mut scripted_rows = 0;
     *stage = "training_actor_unavailable";
     for row in (current.begin..current.end).step_by(ROW_SIZE) {
         let control = usize::from_le_bytes(read(row + 8)?);
@@ -275,6 +279,7 @@ fn sample_stage(base: usize, binding: Binding, include_scripted: bool, stage: &m
         }
         let uid = word(object + 0x1fc)?;
         if scripted {
+            scripted_rows += 1;
             if uid != 0 {
                 scripted_enemies.entry(uid).and_modify(|entry| *entry = None).or_insert_with(|| {
                     let (hp, status) = health(object)?;
@@ -311,6 +316,11 @@ fn sample_stage(base: usize, binding: Binding, include_scripted: bool, stage: &m
         });
     }
     *stage = "training_owner_changed";
+    let scripted_enemies: Vec<_> = scripted_enemies
+        .into_values()
+        .flatten()
+        .filter(|enemy| !seen.contains(&enemy.uid))
+        .collect();
     (player_seen && registry(base, binding) == Some(current)).then_some(CombatSample {
         cell: current.cell,
         player_position,
@@ -318,10 +328,14 @@ fn sample_stage(base: usize, binding: Binding, include_scripted: bool, stage: &m
         player_hp,
         revival_window: (!player_alive).then(|| revival_window::sample(base)).flatten(),
         player_object: player,
+        player_owner,
         single_player,
         enemies,
-        scripted_enemies: scripted_enemies.into_values().flatten()
-            .filter(|enemy| !seen.contains(&enemy.uid)).collect(),
+        scripted_complete: scripted_rows == scripted_enemies.len()
+            && scripted_enemies
+                .iter()
+                .all(|enemy| enemy.status != EnemyStatus::Unknown),
+        scripted_enemies,
     })
 }
 

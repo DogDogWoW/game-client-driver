@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "npc",
+      "type": "query",
+      "id": "npc.town",
+      "contractVersion": "1.0",
+      "description": "读取本次城镇可辨认的 NPC 及位置，位置未知时不推断交互距离。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["npcs"],"properties":{"npcs":{"type":"array","items":{"type":"object","required":["npcId","npcRef","position"],"properties":{"npcId":{"type":"integer","minimum":1,"maximum":4294967295},"npcRef":{"type":"string","minLength":1},"position":{"type":["object","null"]}}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "npc",
+      "type": "action",
+      "id": "npc.open_menu",
+      "contractVersion": "1.1",
+      "description": "在当前城镇按唯一编号和本次对象引用打开 NPC 菜单，不移动、不自动选择。",
+      "params": {"type":"object","additionalProperties":false,"required":["npcId","npcRef"],"properties":{"npcId":{"type":"integer","minimum":1,"maximum":4294967295},"npcRef":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"npcId":{"type":"integer","minimum":1,"maximum":4294967295},"npcRef":{"type":"string","minLength":1}}}}},
+      "reads": ["npc.town"],
+      "requires": [{"type":"query","id":"npc.town","contractVersion":"1.0"}]
+    },
+    {
+      "module": "npc",
+      "type": "query",
+      "id": "npc.menu",
+      "contractVersion": "1.0",
+      "description": "核对当前 NPC 和活跃菜单，读取分类和选项编号。",
+      "params": {"type":"object","additionalProperties":false,"required":["npcId"],"properties":{"npcId":{"type":"integer","minimum":1,"maximum":4294967295}}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["npcId","menuRef","category","actions"],"properties":{"npcId":{"type":"integer","minimum":1,"maximum":4294967295},"menuRef":{"type":"string","minLength":1},"category":{"type":["integer","null"]},"actions":{"type":"array","items":{"type":"integer","minimum":0,"maximum":4294967295}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "npc",
+      "type": "action",
+      "id": "npc.select_menu_option",
+      "contractVersion": "1.0",
+      "description": "复核当前菜单所属 NPC、分类和选项后选择一次，目标窗口或业务结果另行查证。",
+      "params": {"type":"object","additionalProperties":false,"required":["npcId","menuRef","optionId"],"properties":{"npcId":{"type":"integer","minimum":1,"maximum":4294967295},"menuRef":{"type":"string","minLength":1},"optionId":{"type":"integer","minimum":0,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"npcId":{"type":"integer","minimum":1,"maximum":4294967295},"menuRef":{"type":"string","minLength":1},"optionId":{"type":"integer","minimum":0,"maximum":4294967295}}}}},
+      "reads": ["npc.menu"],
+      "requires": [{"type":"query","id":"npc.menu","contractVersion":"1.0"}]
+    }
+  ]
+}

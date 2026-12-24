@@ -9,7 +9,10 @@
 
 `stop_action` 的动作参数是 `targetActionId`，目标须可由同会话操作且适配器能安全结束在途动作。运行时可停止未开始的动作；执行中需适配器确认结束，持有输入时检查松键。写操作按目标串行，Framework Runtime 进行中的同目标写入需先完成。
 
+示例先检查绑定与面板基线。使用 `biz act --save-operation operation.json` 保存已发起的操作后，可用末行查原单。操作记录含原会话恢复信息，留在本地。
+
 ```powershell
-game-driverctl --pid 1234 act '{"action":{"kind":"set_panel_open","panel":"inventory","open":true},"waitFor":"accepted"}'
-game-driverctl --pid 1234 action.status '{"actionId":"ACTION_ID_FROM_RECEIPT"}'
+game-driverctl --pid 1234 biz describe action ui.set_panel_open --contract-version 1.0
+game-driverctl --pid 1234 biz query ui.panel_state '{"panel":"inventory"}' --contract-version 1.0
+game-driverctl --pid 1234 biz status @operation.json
 ```

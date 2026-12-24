@@ -1,7 +1,11 @@
 use crate::native::{image, pointer, read};
-use driver_dnf::{DriverError, DriverResult};
-use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use driver_api::{DriverError, DriverResult};
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    hash::{BuildHasher, Hash, RandomState},
+    sync::LazyLock,
+};
 
 const MODULE_MANAGER: usize = 0xC59_8F58;
 const SCENE_ID: usize = 0x1D0;
@@ -12,7 +16,35 @@ const SELECT: usize = 0x77_D260;
 const SELECTION_PENDING: usize = 0x46C;
 const SLOT_MAPS: [usize; 2] = [0x3F0, 0x408];
 
-pub(crate) const EXTENSION: &str = "s9a5.character_roster";
+// A client-local reference never exposes addresses. Epoch changes invalidate
+// reused objects after a module transition or a popup close/reopen.
+pub(crate) fn reference(kind: &str, epoch: u64, identity: impl Hash) -> String {
+    static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    format!("{kind}.{:016x}", KEY.hash_one((kind, epoch, identity)))
+}
+
+fn unique_slot(rows: &[(i32, String)], name: &str, expected: Option<u16>) -> DriverResult<i32> {
+    let keys = rows.iter().map(|(slot, entry)| (*slot, entry.as_str()));
+    dnf_views::unique_named(keys, name)
+        .ok()
+        .filter(|slot| expected.is_none_or(|key| i32::from(key) == *slot))
+        .ok_or_else(|| {
+            DriverError::new(
+                "stale_context",
+                "The requested name or slot is absent or ambiguous",
+            )
+        })
+}
+
+fn selection_receipt(slot: i32, pending: Option<[u8; 1]>) -> DriverResult<i32> {
+    if pending != Some([1]) {
+        return Err(DriverError::new(
+            "OUTCOME_UNKNOWN",
+            "Character selection was invoked but the pending flag was not confirmed",
+        ));
+    }
+    Ok(slot)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Binding(usize);
@@ -124,25 +156,17 @@ impl Binding {
             .into_iter()
             .map(|slot| Some((slot, self.role_name(module, slot)?)))
             .collect::<Option<Vec<_>>>()?;
-        (self.module() == Some(module)).then_some((module, rows))
+        (self.module() == Some(module) && self.ready()).then_some((module, rows))
     }
 
     pub(crate) fn list(&self) -> DriverResult<Value> {
         let (_, rows) = self.roster().ok_or_else(unavailable)?;
-        Ok(json!({"characters": rows.into_iter().map(|(slot, name)| {
-            json!({"slot":slot,"name":name})
-        }).collect::<Vec<_>>()}))
+        Ok(dnf_views::occupied_roster(rows))
     }
 
-    pub(crate) fn select(&self, name: &str) -> DriverResult<i32> {
+    pub(crate) fn select(&self, name: &str, expected: Option<u16>) -> DriverResult<i32> {
         let (module, rows) = self.roster().ok_or_else(unavailable)?;
-        let mut matches = rows.iter().filter(|(_, entry)| entry == name);
-        let Some((slot, _)) = matches.next().filter(|_| matches.next().is_none()) else {
-            return Err(DriverError::new(
-                "stale_context",
-                "Character is absent or ambiguous in the current roster",
-            ));
-        };
+        let slot = unique_slot(&rows, name, expected)?;
         if read(module + SELECTION_PENDING) != Some([0]) {
             return Err(DriverError::new(
                 "stale_context",
@@ -152,17 +176,47 @@ impl Binding {
         // Ordinary roster activation uses these mode arguments and marks the request pending.
         let select: unsafe extern "system" fn(usize, i32, u8, u8, i32) =
             unsafe { std::mem::transmute(self.0 + SELECT) };
-        unsafe { select(module, *slot, 0, 0, -1) };
-        if read(module + SELECTION_PENDING) != Some([1]) {
-            return Err(DriverError::new(
-                "stale_context",
-                "The game did not dispatch character selection",
-            ));
-        }
-        Ok(*slot)
+        unsafe { select(module, slot, 0, 0, -1) };
+        selection_receipt(slot, read(module + SELECTION_PENDING))
     }
 }
 
 fn unavailable() -> DriverError {
     DriverError::new("not_loaded", "S9A5 character roster is unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s9a5_roster_checks_unique_name_and_optional_slot_before_selection() {
+        let mut rows = vec![(0, "First".into()), (12, "Second".into())];
+        assert_eq!(unique_slot(&rows, "Second", None).unwrap(), 12);
+        assert_eq!(unique_slot(&rows, "First", Some(0)).unwrap(), 0);
+        assert!(unique_slot(&rows, "Second", Some(0)).is_err());
+        assert!(unique_slot(&rows, "Absent", None).is_err());
+        rows.push((13, "Second".into()));
+        assert!(unique_slot(&rows, "Second", Some(12)).is_err());
+    }
+
+    #[test]
+    fn s9a5_roster_lost_post_dispatch_flag_is_unknown() {
+        for flag in [None, Some([0]), Some([2])] {
+            assert_eq!(
+                selection_receipt(0, flag).unwrap_err().code,
+                "OUTCOME_UNKNOWN"
+            );
+        }
+        assert_eq!(selection_receipt(9, Some([1])).unwrap(), 9);
+    }
+
+    #[test]
+    fn s9a5_references_change_on_reopen_or_owner_replacement() {
+        let before = reference("window", 3, (123, 4));
+        assert_eq!(before, reference("window", 3, (123, 4)));
+        assert_ne!(before, reference("window", 4, (123, 4)));
+        assert_ne!(before, reference("window", 3, (123, 5)));
+        assert_ne!(before, reference("npc", 3, (123, 4)));
+    }
 }

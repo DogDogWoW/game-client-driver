@@ -1,24 +1,10 @@
 //! Observe the 109 skill's search independently of training damage rows. The
 //! selection set is consumed before the dummy attacks and is not a hit list.
-use super::{Binding, ClientLog, Panel, binding, context, hunter, pointer, read, window_thread};
+use super::{hunter, pointer, read, Binding};
 use crate::room_enemies::{self, EnemyStatus};
-use driver_dnf::{DriverError, DriverResult};
 use serde_json::{json, Value};
 
-pub(crate) fn request(log: &mut ClientLog, roster: Option<Binding>) -> DriverResult<Value> {
-    let stale = || DriverError::new("wrong_scene", "Expected the Vigilante in training");
-    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
-    window_thread::call(move || {
-        let base = binding().ok_or_else(stale)?;
-        let panel = Panel::active(roster, visit).map_err(|_| stale())?;
-        if hunter::career(base, panel.actor) != Some((16, 4)) { return Err(stale()); }
-        let result = sample(base, roster, panel.actor).ok_or_else(stale)?;
-        let current = Panel::active(roster, visit).map_err(|_| stale())?;
-        (current.actor == panel.actor && current.popup == panel.popup).then_some(result).ok_or_else(stale)
-    })
-}
-
-fn sample(base: usize, roster: Binding, actor: (usize, usize)) -> Option<Value> {
+pub(super) fn sample(base: usize, roster: Binding, actor: (usize, usize)) -> Option<Value> {
     // 3F6EB4 invokes 4937AD0 in mode 3. It compares rank first. On a tie
     // 109's override at 3F42B0 selects greater order, then shorter distance.
     if read(base + 0x3f6ea7)? != *b"\x41\xb8\x03\x00\x00\x00\x48\x8d\x55\x8f\x48\x8b\xcf\xe8\x17\x0c\x54\x04"

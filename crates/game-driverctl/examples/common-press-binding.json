@@ -1,6 +1,6 @@
 {
   "inputs": {"bindingId":"I04","durationMs":80},
   "steps": [
-    {"method":"act","params":{"action":{"kind":"press_binding","bindingId":{"$ref":"bindingId"},"durationMs":{"$ref":"durationMs"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/binding/actionId","equals":{"$ref":"bindingId"}},{"path":"/detail/keyPublished","equals":true},{"path":"/detail/released","equals":true},{"path":"/detail/releaseInterrupted","equals":false}]}
+    {"method":"biz","params":["act","input.press_binding",{"bindingId":{"$ref":"bindingId"},"durationMs":{"$ref":"durationMs"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"dispatched"},{"path":"/receipt/detail/binding/actionId","equals":{"$ref":"bindingId"}},{"path":"/receipt/detail/keyPublished","equals":true},{"path":"/receipt/detail/released","equals":true},{"path":"/receipt/detail/releaseInterrupted","equals":false}]}
   ]
 }

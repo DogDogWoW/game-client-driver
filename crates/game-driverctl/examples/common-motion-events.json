@@ -2,7 +2,7 @@
   "inputs": {"direction":"right","durationMs":800},
   "steps": [
     {"method":"wait.state","params":{"path":"/snapshot/details/actor_motion/moving","equals":false,"timeoutMs":4000},"capture":{"motionCursor":"/cursor","motionCharacter":"/snapshot/character"}},
-    {"method":"act","params":{"action":{"kind":"move","direction":{"$ref":"direction"},"durationMs":{"$ref":"durationMs"}}}},
+    {"method":"biz","params":["act","input.move",{"direction":{"$ref":"direction"},"durationMs":{"$ref":"durationMs"}},"--contract-version","1.0"]},
     {"method":"wait","params":{"cursor":{"$ref":"motionCursor"},"kinds":["actor.movement_started"],"data":{"character":{"$ref":"motionCharacter"}},"timeoutMs":5000},"capture":{"startedMotionSeq":"/event/eventSeq"}},
     {"method":"wait","params":{"cursor":{"$ref":"startedMotionSeq"},"kinds":["actor.movement_stopped"],"data":{"character":{"$ref":"motionCharacter"}},"timeoutMs":5000},"assert":[{"path":"/event/kind","equals":"actor.movement_stopped"}]},
     {"method":"state","assert":[{"path":"/snapshot/details/actor_motion/moving","equals":false}]}

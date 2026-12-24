@@ -1,7 +1,7 @@
 """Build Windows release archives for the x64 tools and native client plugins."""
 
 import argparse
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -111,6 +111,14 @@ def write_zip(path, members):
             raise ValueError(f"failed to verify archive {path.name}")
 
 
+def tool_contracts():
+    files = {f"contracts/{path.name}": path.read_bytes() for path in sorted((ROOT / "contracts").glob("*.json"))}
+    files["mock-contracts/fixture.json"] = (ROOT / "crates/driver-mock/contracts/fixture.json").read_bytes()
+    files["contracts-manifest.json"] = document({"files": {name: sha256(data).hexdigest()
+                                                         for name, data in files.items()}})
+    return files
+
+
 def pack(args):
     release = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     if not RELEASE.fullmatch(args.tag) or args.tag != f"v{release}":
@@ -134,12 +142,16 @@ def pack(args):
         "s9a5": ("x64", args.bin, "GameNative (SPV1)", "lib.rs", r'CLIENT_BUILD: &str = "([^"]+)"'),
         "s5a3": ("x86", args.bin_x86, "ClientPatchPlugin (SPV1)", "driver.rs", r'build: "([^"]+)"\.into\(\),'),
     }
+    if version.get("dnf_contracts") != "1.0":
+        raise ValueError("CLI must support the DNF contract catalog")
     metadata = {}
     assets = {
         "tools": ("driver-tools-windows-x64.zip", {
+            **tool_contracts(),
             "skills/game-client-driver/SKILL.md": (ROOT / "skills/game-client-driver/SKILL.md").read_bytes(),
             "game-driverctl.exe": executable(args.bin / "game-driverctl.exe"),
-            "examples/mock-town.json": (ROOT / "crates/game-driverctl/examples/mock-town.json").read_bytes(),
+            "examples/mock-town.json": (ROOT / "crates/game-driverctl/examples/mock-town.json").read_bytes().replace(
+                b"../../driver-mock/contracts", b"../mock-contracts"),
             "快速开始.md": (ROOT / "docs/使用指南/预编译组件.md").read_bytes(),
         }),
         "mock": ("driver-mock-windows-x64.zip", {
@@ -200,7 +212,8 @@ def pack(args):
         manifest.write_bytes(document({
             "schema_version": "1.0", "component": "driver", "version": release, "tag": args.tag,
             "commit": commit, "platform": "windows-x64", "candidate": args.candidate,
-            "provides": {"agent_api": version["agent_api"], "driver_api": version["driver_api"]},
+            "provides": {"agent_api": version["agent_api"], "driver_api": version["driver_api"],
+                         "dnf_contracts": version["dnf_contracts"]},
             "adapters": ["mock", "signal-garden", *metadata],
             "source": source, "assets": records, "adapter_metadata": metadata,
             "provenance": {"type": "github-artifact-attestation",

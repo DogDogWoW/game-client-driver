@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "dungeon",
+      "type": "query",
+      "id": "dungeon.catalogue",
+      "contractVersion": "1.0",
+      "description": "读取当前地下城选择界面的区域、已选项和候选，不改变难度或入场。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["regionId","selected","candidates"],"properties":{"regionId":{"type":"integer","minimum":0},"selected":{"type":["object","null"],"required":["dungeonId","difficultyIndex"],"properties":{"dungeonId":{"type":"integer","minimum":0},"difficultyIndex":{"type":"integer","minimum":0}}},"candidates":{"type":"array","items":{"type":"object","required":["dungeonId","difficultyIndex"],"properties":{"dungeonId":{"type":"integer","minimum":0},"difficultyIndex":{"type":"integer","minimum":0}}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "dungeon",
+      "type": "query",
+      "id": "dungeon.map",
+      "contractVersion": "1.0",
+      "description": "按副本场次读取迷宫布局、当前位置与访房代次。载入中或缺少地图时保留未知。",
+      "params": {"type":"object","required":["expectedRunId"],"properties":{"expectedRunId":{"type":"integer","minimum":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["layout","location"],"properties":{"layout":{"type":"object","required":["character","dungeonId","runId","revision","coverage","width","height","rooms","source"],"properties":{"character":{"type":"string","minLength":1},"dungeonId":{"type":"integer","minimum":1},"runId":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":0},"coverage":{"type":"string","enum":["complete","partial"]},"width":{"type":["integer","null"]},"height":{"type":["integer","null"]},"rooms":{"type":"array","items":{"type":"object"}},"source":{"type":"string","minLength":1}}},"location":{"type":"object","required":["character","dungeonId","runId","mapIndex","visitId","cell","ready","position","revision"],"properties":{"character":{"type":"string","minLength":1},"dungeonId":{"type":"integer","minimum":1},"runId":{"type":"integer","minimum":1},"mapIndex":{"type":["integer","null"]},"visitId":{"type":"integer","minimum":0},"cell":{"type":["object","null"]},"ready":{"type":"boolean"},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"revision":{"type":"integer","minimum":0}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.select_by_id",
+      "contractVersion": "1.0",
+      "description": "在当前选图界面按副本编号和难度选择同一有效候选。难度序号从零开始，不提交入场。",
+      "params": {"type":"object","additionalProperties":false,"required":["dungeonId","difficultyIndex"],"properties":{"dungeonId":{"type":"integer","minimum":0,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":4}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"dungeonId":{"type":"integer","minimum":0,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":4}}}}},
+      "reads": ["dungeon.catalogue"]
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.enter_selected",
+      "contractVersion": "1.0",
+      "description": "复核当前选中的副本与难度后提交入场。须明确接受无法独立报价的原生消耗，是否已进首房须另查。",
+      "params": {"type":"object","additionalProperties":false,"required":["dungeonId","difficultyIndex","acceptUnverifiedCost"],"properties":{"dungeonId":{"type":"integer","minimum":0,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":4},"acceptUnverifiedCost":{"type":"boolean","const":true}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"dungeonId":{"type":"integer","minimum":0,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":4}}}}},
+      "reads": ["dungeon.catalogue"]
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.select_by_id",
+      "contractVersion": "1.1",
+      "description": "在当前候选中按唯一副本编号选择 0–5 难度序号并读回，不申请进入。",
+      "params": {"type":"object","additionalProperties":false,"required":["dungeonId","difficultyIndex"],"properties":{"dungeonId":{"type":"integer","minimum":1,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":5}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"dungeonId":{"type":"integer","minimum":1,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":5}}}}},
+      "reads": ["dungeon.catalogue"],
+      "requires": [{"type":"query","id":"dungeon.catalogue","contractVersion":"1.0"}]
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.enter_selected",
+      "contractVersion": "1.1",
+      "description": "复核唯一已选副本和 0–5 难度序号，明确接受未核价消耗后单次申请进入。通过房间查询独立核对入场。",
+      "params": {"type":"object","additionalProperties":false,"required":["dungeonId","difficultyIndex","acceptUnverifiedCost"],"properties":{"dungeonId":{"type":"integer","minimum":1,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":5},"acceptUnverifiedCost":{"type":"boolean","const":true}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"dungeonId":{"type":"integer","minimum":1,"maximum":4294967295},"difficultyIndex":{"type":"integer","minimum":0,"maximum":5}}}}},
+      "reads": ["dungeon.catalogue","dungeon.room"],
+      "requires": [{"type":"query","id":"dungeon.catalogue","contractVersion":"1.0"}]
+    },
+    {
+      "module": "dungeon",
+      "type": "query",
+      "id": "dungeon.room",
+      "contractVersion": "2.0",
+      "description": "按本轮与本次访房读取当前房格、玩家、敌人、出口和复活窗。出口未知时为 null。剧情目标只在隔离授权的单人场景独立返回，对象消失不证明死亡。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["room","player","enemies","exits","revivalWindow"],"properties":{"room":{"type":"object","required":["dungeonId","runId","mapIndex","visitId","cell"],"properties":{"dungeonId":{"type":"integer","minimum":1,"maximum":4294967295},"runId":{"type":"integer","minimum":1},"mapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"visitId":{"type":"integer","minimum":1},"cell":{"type":"array","items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2}}},"player":{"type":"object","required":["position","alive","hp","singlePlayer"],"properties":{"position":{"type":"object","required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"alive":{"type":"boolean"},"hp":{"type":"integer"},"singlePlayer":{"type":"boolean"}}},"enemies":{"type":"array","items":{"type":"object","required":["uid","position","status","hp"],"properties":{"uid":{"type":"integer","minimum":1,"maximum":4294967295},"templateId":{"type":"integer","minimum":1,"maximum":4294967295},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"status":{"type":"string","enum":["alive","dead","unknown"]},"hp":{"type":"integer"}}}},"scriptedComplete":{"type":"boolean"},"scriptedEnemies":{"type":"array","items":{"type":"object","required":["uid","position","status","hp"],"properties":{"uid":{"type":"integer","minimum":1,"maximum":4294967295},"templateId":{"type":"integer","minimum":1,"maximum":4294967295},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"status":{"type":"string","enum":["alive","dead","unknown"]},"hp":{"type":"integer"}}}},"exits":{"type":["array","null"],"items":{"type":"object","required":["direction","to","position","trigger"],"properties":{"direction":{"type":"string","enum":["left","right","up","down"]},"to":{"type":"array","items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"position":{"type":"object","required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"trigger":{"type":"object"}}}},"revivalWindow":{"type":["object","null"],"required":["state","displayedSeconds","autoReturnArmed"],"properties":{"state":{"type":"integer","minimum":1},"displayedSeconds":{"type":["integer","null"],"minimum":0},"autoReturnArmed":{"type":"boolean"}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.move_room",
+      "contractVersion": "1.0",
+      "description": "按当前真实出口逐段步行。可指定方向，省略时排除原路。原单可停止，只有同一战局下一访房、目标房格和加载回执共同证明换房。",
+      "params": {"type":"object","required":["expectedRunId","expectedVisitId","expectedMapIndex"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedVisitId":{"type":"integer","minimum":1},"expectedMapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000},"direction":{"type":"string","enum":["left","right","up","down"]}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"from":{"type":"object"},"operation":{"type":"string"},"transport":{"type":"string"},"direction":{"type":["string","null"]},"aliveCount":{"type":["integer","null"],"minimum":0},"targetUid":{"type":["integer","null"],"minimum":1,"maximum":4294967295},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"targetCell":{"type":["array","null"],"items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"inputCount":{"type":"integer","minimum":0},"lastInput":{"type":["object","null"]},"roomRequestSubmitted":{"type":"boolean"},"submittedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"observedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"confirmedDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"notExecutedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"hits":{"type":"array","items":{"type":"object"}},"dispatched":{"type":"boolean"},"stopRequested":{"type":"boolean"},"partial":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":"boolean"},"code":{"type":"string","minLength":1},"reason":{"type":"string","minLength":1},"result":{"type":"object"},"error":{"type":"object"}}}}},
+      "reads": ["dungeon.room"],
+      "requires": [{"type":"query","id":"dungeon.room","contractVersion":"2.0"}]
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.test_move_room",
+      "contractVersion": "1.0",
+      "description": "隔离调试快速过门。只在当前房间已清、本人存活且出口可用时提交一次。读回下一访房及目标房格，不自动清场。",
+      "params": {"type":"object","required":["expectedRunId","expectedVisitId","expectedMapIndex"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedVisitId":{"type":"integer","minimum":1},"expectedMapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000},"direction":{"type":"string","enum":["left","right","up","down"]}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"from":{"type":"object"},"operation":{"type":"string"},"transport":{"type":"string"},"direction":{"type":["string","null"]},"aliveCount":{"type":["integer","null"],"minimum":0},"targetUid":{"type":["integer","null"],"minimum":1,"maximum":4294967295},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"targetCell":{"type":["array","null"],"items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"inputCount":{"type":"integer","minimum":0},"lastInput":{"type":["object","null"]},"roomRequestSubmitted":{"type":"boolean"},"submittedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"observedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"confirmedDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"notExecutedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"hits":{"type":"array","items":{"type":"object"}},"dispatched":{"type":"boolean"},"stopRequested":{"type":"boolean"},"partial":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":"boolean"},"code":{"type":"string","minLength":1},"reason":{"type":"string","minLength":1},"result":{"type":"object"},"error":{"type":"object"}}}}},
+      "reads": ["dungeon.room"],
+      "requires": [{"type":"query","id":"dungeon.room","contractVersion":"2.0"}]
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.test_damage_monsters",
+      "contractVersion": "1.0",
+      "description": "隔离调试伤害。显式选择互不重复的存活目标 UID 或 allOrdinary。剧情对象必须明确指定并允许 includeScripted，至少保留 1 HP。逐个核对生命值和死亡应答。",
+      "params": {"type":"object","required":["expectedRunId","expectedVisitId","expectedMapIndex","damage"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedVisitId":{"type":"integer","minimum":1},"expectedMapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000},"damage":{"type":"integer","minimum":1,"maximum":9223372036854775807},"monsterUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295},"minItems":1,"maxItems":2048},"allOrdinary":{"type":"boolean","const":true},"includeScripted":{"type":"boolean"}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"from":{"type":"object"},"operation":{"type":"string"},"transport":{"type":"string"},"direction":{"type":["string","null"]},"aliveCount":{"type":["integer","null"],"minimum":0},"targetUid":{"type":["integer","null"],"minimum":1,"maximum":4294967295},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"targetCell":{"type":["array","null"],"items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"inputCount":{"type":"integer","minimum":0},"lastInput":{"type":["object","null"]},"roomRequestSubmitted":{"type":"boolean"},"submittedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"observedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"confirmedDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"notExecutedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"hits":{"type":"array","items":{"type":"object"}},"dispatched":{"type":"boolean"},"stopRequested":{"type":"boolean"},"partial":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":"boolean"},"code":{"type":"string","minLength":1},"reason":{"type":"string","minLength":1},"result":{"type":"object"},"error":{"type":"object"}}}}},
+      "reads": ["dungeon.room"],
+      "requires": [{"type":"query","id":"dungeon.room","contractVersion":"2.0"}]
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.test_kill_monsters",
+      "contractVersion": "1.0",
+      "description": "隔离调试击杀。指定一个或多个互不重复的普通存活目标 UID，或显式选择 allOrdinary。不会击杀剧情对象。血量与死亡应答独立取证。",
+      "params": {"type":"object","required":["expectedRunId","expectedVisitId","expectedMapIndex"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedVisitId":{"type":"integer","minimum":1},"expectedMapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000},"monsterUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295},"minItems":1,"maxItems":2048},"allOrdinary":{"type":"boolean","const":true}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"from":{"type":"object"},"operation":{"type":"string"},"transport":{"type":"string"},"direction":{"type":["string","null"]},"aliveCount":{"type":["integer","null"],"minimum":0},"targetUid":{"type":["integer","null"],"minimum":1,"maximum":4294967295},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"targetCell":{"type":["array","null"],"items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"inputCount":{"type":"integer","minimum":0},"lastInput":{"type":["object","null"]},"roomRequestSubmitted":{"type":"boolean"},"submittedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"observedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"confirmedDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"notExecutedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"hits":{"type":"array","items":{"type":"object"}},"dispatched":{"type":"boolean"},"stopRequested":{"type":"boolean"},"partial":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":"boolean"},"code":{"type":"string","minLength":1},"reason":{"type":"string","minLength":1},"result":{"type":"object"},"error":{"type":"object"}}}}},
+      "reads": ["dungeon.room"],
+      "requires": [{"type":"query","id":"dungeon.room","contractVersion":"2.0"}]
+    },
+    {
+      "module": "dungeon",
+      "type": "action",
+      "id": "dungeon.test_clear_room",
+      "contractVersion": "1.0",
+      "description": "隔离调试清场。仅处理本次访房的普通存活目标，连续两次确认清空。逐怪死亡应答和本房结算分别取证，不自动过门。",
+      "params": {"type":"object","required":["expectedRunId","expectedVisitId","expectedMapIndex"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedVisitId":{"type":"integer","minimum":1},"expectedMapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"from":{"type":"object"},"operation":{"type":"string"},"transport":{"type":"string"},"direction":{"type":["string","null"]},"aliveCount":{"type":["integer","null"],"minimum":0},"targetUid":{"type":["integer","null"],"minimum":1,"maximum":4294967295},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"targetCell":{"type":["array","null"],"items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2},"inputCount":{"type":"integer","minimum":0},"lastInput":{"type":["object","null"]},"roomRequestSubmitted":{"type":"boolean"},"submittedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"observedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"confirmedDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingDeathUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"pendingUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"notExecutedUids":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4294967295}},"hits":{"type":"array","items":{"type":"object"}},"dispatched":{"type":"boolean"},"stopRequested":{"type":"boolean"},"partial":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":"boolean"},"code":{"type":"string","minLength":1},"reason":{"type":"string","minLength":1},"result":{"type":"object"},"error":{"type":"object"}}}}},
+      "reads": ["dungeon.room"],
+      "requires": [{"type":"query","id":"dungeon.room","contractVersion":"2.0"}]
+    }
+  ]
+}

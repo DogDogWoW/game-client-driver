@@ -2,7 +2,7 @@ use crate::{
     game_menu::{active_popup, popup_binding},
     native::{pointer, read},
 };
-use driver_dnf::{DriverError, DriverResult};
+use driver_api::{DriverError, DriverResult};
 
 pub(crate) const POPUP: usize = 2768;
 pub(crate) const PURPOSE: u32 = 0x13;

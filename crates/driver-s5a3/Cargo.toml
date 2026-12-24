@@ -9,7 +9,9 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-driver-dnf.workspace = true
+driver-api.workspace = true
+driver-dnf-core.workspace = true
+dnf-views.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(all(windows, target_arch = "x86"))'.dependencies]

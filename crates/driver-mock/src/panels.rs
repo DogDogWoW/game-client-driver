@@ -1,5 +1,5 @@
-use crate::COOLDOWN;
-use driver_dnf::*;
+use crate::{Cooldown, COOLDOWN};
+use dnf_native::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, time::Instant};
@@ -195,7 +195,7 @@ pub(crate) fn capabilities() -> Vec<PanelCapability> {
                 .chain(fields)
                 .map(String::from)
                 .collect(),
-            scenes: vec!["town".into()],
+            scenes: vec!["town".into(), "dungeon".into()],
         })
         .collect()
 }
@@ -320,13 +320,13 @@ impl FixturePanels {
         adjust_stack(&mut self.inventory[0], pickup, character)
     }
 
-    pub(crate) fn duplicate_weapon_template(&mut self) {
-        let worn = &self.equipment[0];
-        let bag = &mut self.inventory[1];
+    pub(crate) fn duplicate_weapon_template(&mut self) -> DriverResult<()> {
+        let (worn, bag) = self.weapon_pair()?;
         bag.item_id = worn.item_id;
         bag.locked = worn.locked;
         bag.reinforcement = worn.reinforcement;
         bag.refinement = worn.refinement;
+        Ok(())
     }
 
     pub(crate) fn set_stack_count(
@@ -474,7 +474,7 @@ impl FixturePanels {
     pub(crate) fn slots(
         &self,
         panel: PanelKind,
-        cooldowns: &[Option<Instant>],
+        cooldowns: &[Option<Cooldown>],
         skills: &[Option<u32>],
         skill_keys: &[Option<&str>],
         sampled_at: Instant,
@@ -497,7 +497,8 @@ impl FixturePanels {
                         };
                     };
                     let binding = skill_keys[index];
-                    let remaining = cooldown_ms(*cooldown, sampled_at);
+                    let remaining =
+                        cooldown_ms(cooldown.as_ref().map(|cast| cast.started), sampled_at);
                     PanelSlot {
                         slot,
                         occupancy: Occupancy::Occupied,
@@ -574,37 +575,42 @@ impl FixturePanels {
             .collect()
     }
 
+    fn weapon_pair(&mut self) -> DriverResult<(&mut PanelSlot, &mut PanelSlot)> {
+        let (worn, bag) = (&mut self.equipment[0], &mut self.inventory[1]);
+        if worn.occupancy != Occupancy::Occupied || bag.occupancy != Occupancy::Occupied {
+            return Err(DriverError::new(
+                "slot_empty",
+                "The worn and backpack weapons must both be present",
+            ));
+        }
+        Ok((worn, bag))
+    }
+
     pub(crate) fn equip(
         &mut self,
-        name: &str,
-        params: Value,
         character: &str,
         run_id: Option<u64>,
     ) -> DriverResult<Vec<DriverEvent>> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Equip {
-            inventory_slot: String,
-            equipment_slot: String,
-        }
-        let avatar = name == "mock.equip_avatar";
-        let (worn, bag) = if avatar {
-            if params != json!({}) {
-                return Err(DriverError::new("invalid_params", "Expected empty object"));
-            }
-            let (worn, bag) = self.avatar.split_at_mut(1);
-            (&mut worn[0], &mut bag[0])
-        } else {
-            let fields: Equip = serde_json::from_value(params)
-                .map_err(|err| DriverError::new("invalid_params", err.to_string()))?;
-            if fields.inventory_slot != "1" || fields.equipment_slot != "weapon" {
-                return Err(DriverError::new(
-                    "invalid_params",
-                    "Fixture swap requires slots 1 and weapon",
-                ));
-            }
-            (&mut self.equipment[0], &mut self.inventory[1])
-        };
+        let (worn, bag) = self.weapon_pair()?;
+        Ok(Self::swap(worn, bag, character, run_id, false))
+    }
+
+    pub(crate) fn equip_avatar(
+        &mut self,
+        character: &str,
+        run_id: Option<u64>,
+    ) -> Vec<DriverEvent> {
+        let (worn, bag) = self.avatar.split_at_mut(1);
+        Self::swap(&mut worn[0], &mut bag[0], character, run_id, true)
+    }
+
+    fn swap(
+        worn: &mut PanelSlot,
+        bag: &mut PanelSlot,
+        character: &str,
+        run_id: Option<u64>,
+        avatar: bool,
+    ) -> Vec<DriverEvent> {
         let before_worn = worn.clone();
         let before_bag = bag.clone();
         std::mem::swap(worn, bag);
@@ -643,7 +649,7 @@ impl FixturePanels {
                 "inventory.slot_changed",
             )
         };
-        Ok(vec![
+        vec![
             event(changed, &before_worn, worn),
             event(unequipped, &before_worn, worn),
             event(equipped, &before_worn, worn),
@@ -657,7 +663,7 @@ impl FixturePanels {
                         "container":worn.container,"slot":worn.slot},
                     "reportedCount":1,"evidence":"mock_item_move_ack"}),
             },
-        ])
+        ]
     }
 }
 

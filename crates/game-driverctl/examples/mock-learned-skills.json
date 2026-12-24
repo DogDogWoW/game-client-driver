@@ -1,11 +1,10 @@
 {
-  "inputs": {"learnedSkillsExtension":"mock.learned_skills"},
   "steps": [
-    {"method":"extension","params":{"name":"mock.learned_skills","args":{}},"assert":[{"path":"/status","equals":"not_loaded"},{"path":"/skills","equals":[]}]},
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["query","skill.learned_list",{},"--contract-version","1.0"],"assert":[{"path":"/value/status","equals":"not_loaded"},{"path":"/value/skills","equals":[]}]},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-learned-skills.json"},
-    {"method":"extension","params":{"name":"mock.learned_skills","args":{"skillId":258}},"assert":[{"path":"/skills","equals":[{"skillId":258,"learnedLevel":2,"slots":["0"],"cooldownMs":null,"cooldownReady":null,"commandKeys":null}]}]},
-    {"method":"extension","params":{"name":"mock.learned_skills","args":{"skillId":512}},"assert":[{"path":"/status","equals":"loaded"},{"path":"/skills","equals":[]}]},
-    {"method":"extension","params":{"name":"mock.learned_skills","args":{"id":258}},"expect_error":"invalid_params"}
+    {"method":"biz","params":["query","skill.learned_list",{"skillId":258},"--contract-version","1.0"],"assert":[{"path":"/value/skills","equals":[{"skillId":258,"learnedLevel":2,"slots":["0"],"cooldownMs":null,"cooldownReady":null,"commandKeys":null}]}]},
+    {"method":"biz","params":["query","skill.learned_list",{"skillId":512},"--contract-version","1.0"],"assert":[{"path":"/value/status","equals":"loaded"},{"path":"/value/skills","equals":[]}]},
+    {"method":"biz","params":["query","skill.learned_list",{"id":258},"--contract-version","1.0"],"expect_error":"CLI_ERROR","assert":[{"path":"/expectedError/message","equals":"invalid argument id"}]}
   ]
 }

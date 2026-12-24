@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "quest",
+      "type": "query",
+      "id": "quest.book",
+      "contractVersion": "1.0",
+      "description": "读取任务簿的开关状态，以及打开时可以确认的页码、分组、条目和当前选择。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["open"],"properties":{"open":{"type":"boolean"},"windowRef":{"type":["string","null"],"minLength":1},"page":{"type":"integer","minimum":0},"questIds":{"type":["array","null"],"items":{"type":"integer","minimum":0}},"entries":{"type":["array","null"],"items":{"type":"object"}},"selectedQuestId":{"type":["integer","null"],"minimum":1},"canAccept":{"type":["boolean","null"]},"canComplete":{"type":["boolean","null"]},
+          "canAbandon":{"type":["boolean","null"]},
+          "abandonConfirmation":{"type":["object","null"],"properties":{
+            "open":{"type":"boolean"},"questId":{"type":"integer","minimum":1},"confirmationRef":{"type":"string","minLength":1},"canConfirm":{"type":["boolean","null"]}
+          }}
+        }},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "quest",
+      "type": "query",
+      "id": "quest.dialogue",
+      "contractVersion": "1.0",
+      "description": "读取当前任务对话的阶段及行号，不推进对话。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["open"],"properties":{
+          "open":{"type":"boolean"},"windowRef":{"type":["string","null"],"minLength":1},"mode":{"type":["integer","null"]},
+          "line":{"type":["integer","null"]},"lineCount":{"type":["integer","null"],"minimum":0},"lastLine":{"type":["boolean","null"]},
+          "active":{"type":["boolean","null"]},"displayed":{"type":["boolean","null"]},"endReached":{"type":["boolean","null"]},"finished":{"type":["boolean","null"]},
+          "armed":{"type":["boolean","null"]},"questId":{"type":["integer","null"]},"pending":{"type":["boolean","null"]},"submitted":{"type":["boolean","null"]},
+          "canAccept":{"type":["boolean","null"]},"canComplete":{"type":["boolean","null"]},"advance":{"type":["boolean","null"]},"skipReady":{"type":"boolean"}
+        }},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "quest",
+      "type": "action",
+      "id": "quest.select_page",
+      "contractVersion": "1.0",
+      "description": "在任务簿中从指定原页切换到目标页，页码从 0 开始。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","page","targetPage"],"properties":{"windowRef":{"type":"string","minLength":1},"page":{"type":"integer","minimum":0},"targetPage":{"type":"integer","minimum":0}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}
+        }}
+      }},
+      "reads": ["quest.book"],
+      "requires": [{"type":"query","id":"quest.book","contractVersion":"1.0"}]
+    },
+    {
+      "module": "quest",
+      "type": "action",
+      "id": "quest.select",
+      "contractVersion": "1.0",
+      "description": "在原页选中任务，可能联开交付预览，不接取或提交任务。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","page","questId"],"properties":{"windowRef":{"type":"string","minLength":1},"page":{"type":"integer","minimum":0},"questId":{"type":"integer","minimum":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}
+        }}
+      }},
+      "reads": ["quest.book"],
+      "requires": [{"type":"query","id":"quest.book","contractVersion":"1.0"}]
+    },
+    {
+      "module": "quest",
+      "type": "action",
+      "id": "quest.open_book",
+      "contractVersion": "1.1",
+      "description": "打开任务簿，不选择页签或任务。已经打开时只核对当前状态。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1}}}}},
+      "reads": ["quest.book"],
+      "requires": [{"type":"query","id":"quest.book","contractVersion":"1.0"}]
+    },
+    {
+      "module": "quest",
+      "type": "action",
+      "id": "quest.accept_from_book",
+      "contractVersion": "1.0",
+      "description": "在本次任务簿中已选任务上触发接受。投递仅说明已触发控件，不确认任务状态或继续下一步。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","questId"],"properties":{"windowRef":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}}}},
+      "reads": ["quest.book"],
+      "requires": [{"type":"query","id":"quest.book","contractVersion":"1.0"}]
+    },
+    {
+      "module": "quest",
+      "type": "action",
+      "id": "quest.complete_from_book",
+      "contractVersion": "1.0",
+      "description": "在本次任务簿中已选任务上触发完成。投递仅说明已触发控件，不确认任务状态或继续下一步。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","questId"],"properties":{"windowRef":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}}}},
+      "reads": ["quest.book"],
+      "requires": [{"type":"query","id":"quest.book","contractVersion":"1.0"}]
+    },
+    {
+      "module": "quest",
+      "type": "action",
+      "id": "quest.accept_from_dialogue",
+      "contractVersion": "1.0",
+      "description": "在本次唯一可用任务对话上触发接受。投递仅说明已触发控件，不确认任务状态或继续下一步。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","questId"],"properties":{"windowRef":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}}}},
+      "reads": ["quest.dialogue"],
+      "requires": [{"type":"query","id":"quest.dialogue","contractVersion":"1.0"}]
+    },
+    {
+      "module": "quest",
+      "type": "action",
+      "id": "quest.complete_from_dialogue",
+      "contractVersion": "1.0",
+      "description": "在本次唯一可用任务对话上触发完成。投递仅说明已触发控件，不确认任务状态或继续下一步。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","questId"],"properties":{"windowRef":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"questId":{"type":"integer","minimum":1,"maximum":65535}}}}},
+      "reads": ["quest.dialogue"],
+      "requires": [{"type":"query","id":"quest.dialogue","contractVersion":"1.0"}]
+    }
+  ]
+}

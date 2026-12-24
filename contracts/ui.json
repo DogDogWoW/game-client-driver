@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "ui",
+      "type": "query",
+      "id": "ui.panel_state",
+      "contractVersion": "1.0",
+      "description": "读取面板开关和当前场景引用。城镇可读菜单和背包，副本可读背包。打开的背包另报主分页和可识别的子页。",
+      "params": {"type":"object","additionalProperties":false,"required":["panel"],"properties":{"panel":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["open","windowRef"],"properties":{"open":{"type":"boolean"},"windowRef":{"type":["string","null"],"minLength":1},
+          "selectedPage":{"type":["integer","null"]},"selectedSubpage":{"type":["integer","null"]}}},
+        "scope":{"type":"object","properties":{"scene":{"type":"string"},"character":{"type":"string"},"sceneRef":{"type":"string","minLength":1}}},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.set_panel_open",
+      "contractVersion": "1.0",
+      "description": "在城镇按角色和预期原状态设置面板开关。重复目标不反向切换。",
+      "params": {"type":"object","additionalProperties":false,"required":["panel","open","expectedOpen","character"],"properties":{"panel":{"type":"string","minLength":1},"open":{"type":"boolean"},"expectedOpen":{"type":"boolean"},"character":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "panel":{"type":"string"},"unchanged":{"type":"boolean"}
+        }}
+      }},
+      "reads": ["ui.panel_state"],
+      "requires": [{"type":"query","id":"ui.panel_state","contractVersion":"1.0"}],
+      "effect": {
+        "query": "ui.panel_state", "contractVersion": "1.0",
+        "args": {"panel":"panel"}, "scope": {"scene":"town"},
+        "identity": {"character":"/scope/character"},
+        "expected": {"expectedOpen":"/value/open"},
+        "target": {"open":"/value/open"},
+        "presence": {"/value/open":"/value/windowRef"},
+        "events": [
+          {"id":"ui.panel_opened","contractVersion":"1.0","when":{"open":true},"data":{"panel":"panel","character":"character"}},
+          {"id":"ui.panel_closed","contractVersion":"1.0","when":{"open":false},"data":{"panel":"panel","character":"character"}}
+        ]
+      },
+      "options": {"waitFor":["accepted","effect"]}
+    },
+    {
+      "module": "ui",
+      "type": "query",
+      "id": "ui.window_roots",
+      "contractVersion": "1.0",
+      "description": "枚举当前角色实际可见的根窗口。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["roots"],"properties":{"roots":{"type":"array","items":{"type":"object","required":["windowRef"],"properties":{"windowRef":{"type":"string","minLength":1},"window":{"type":"string"}}}}}},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "ui",
+      "type": "query",
+      "id": "ui.menu_entries",
+      "contractVersion": "1.0",
+      "description": "读取已打开菜单的入口及可用性。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["entries","windowRef"],"properties":{"entries":{"type":"array","items":{"type":"object"}},"windowRef":{"type":"string","minLength":1}}},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "ui",
+      "type": "event",
+      "id": "ui.panel_opened",
+      "contractVersion": "1.0",
+      "description": "同一角色的面板从关闭变为打开。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":["panel"],"properties":{"panel":{"type":"string","minLength":1},"character":{"type":["string","null"]},"nodeId":{"type":"string"},"selectedIndex":{"type":["integer","null"],"minimum":0}}},
+      "category": "ui",
+      "delivery": "change"
+    },
+    {
+      "module": "ui",
+      "type": "event",
+      "id": "ui.panel_closed",
+      "contractVersion": "1.0",
+      "description": "同一角色的面板从打开变为关闭，旧引用失效。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":["panel"],"properties":{"panel":{"type":"string","minLength":1},"character":{"type":["string","null"]},"nodeId":{"type":"string"},"selectedIndex":{"type":["integer","null"],"minimum":0}}},
+      "category": "ui",
+      "delivery": "change"
+    },
+    {
+      "module": "ui",
+      "type": "event",
+      "id": "ui.panel_tab_changed",
+      "contractVersion": "1.0",
+      "description": "在同一面板的连续有效样本中观察到页签变化。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":["panel"],"properties":{"panel":{"type":"string","minLength":1},"character":{"type":["string","null"]},"nodeId":{"type":"string"},"before":{"type":"object","properties":{"index":{"type":"integer","minimum":0}}},"after":{"type":"object","properties":{"index":{"type":"integer","minimum":0}}}}},
+      "category": "ui",
+      "delivery": "change"
+    },
+    {
+      "module": "ui",
+      "type": "query",
+      "id": "ui.menu_target",
+      "contractVersion": "1.0",
+      "description": "按意图查找唯一可用的当前菜单节点，未找到时不点击。",
+      "params": {"type":"object","additionalProperties":false,"required":["target"],"properties":{"target":{"type":"string","enum":["return_to_roster","open_skills","open_quests"]}}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["node","target"],"properties":{"node":{"type":"string","minLength":1},"target":{"type":"string","minLength":1},"nativeControlId":{"type":"integer","minimum":0},"action":{"type":"integer","minimum":0},"dispatched":{"type":"boolean","const":false}}},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "ui",
+      "type": "query",
+      "id": "ui.xui_snapshot",
+      "contractVersion": "1.0",
+      "description": "按已声明的布局读取当前可见窗口同一代次的控件快照，部分树保留不完整原因。",
+      "params": {"type":"object","additionalProperties":false,"required":["layout"],"properties":{"layout":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["layout","nodes","complete","consistency"],"properties":{"layout":{"type":"string","minLength":1},"nodes":{"type":"array","items":{"type":"object","required":["node"],"properties":{"node":{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"visible":{"type":["boolean","null"]},"actions":{"type":"array","items":{"type":"string","minLength":1}}}}}}},"complete":{"type":"boolean"},"consistency":{"type":"string","minLength":1},"reason":{"type":["string","null"],"minLength":1}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.close_client",
+      "contractVersion": "1.0",
+      "description": "向当前实例已核对进程的主窗口请求正常关闭。必须明确确认，进程退出另行核对。",
+      "params": {"type":"object","additionalProperties":false,"required":["pid","confirm"],"properties":{"pid":{"type":"integer","minimum":1},"confirm":{"type":"boolean","const":true}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}
+        }}
+      }}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.click",
+      "contractVersion": "1.0",
+      "description": "点击当前可用的控件。按节点复核所属树、可见性和动作范围。投递后通过目标视图另行确认。背包页签可显式要求校验当前代次，未取得代次时拒绝该请求。",
+      "params": {"type":"object","additionalProperties":false,"required":["node"],"properties":{"node":{"type":"string","minLength":1},"guardInventoryGeneration":{"type":"boolean"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"selectionObserved":{"type":"boolean"},"choice":{"type":"string"},"dungeonId":{"type":"integer","minimum":0,"maximum":4294967295}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.set_text",
+      "contractVersion": "1.0",
+      "description": "替换可编辑控件的文本。空字符串表示清空，受目标控件的长度和写入权限限制。",
+      "params": {"type":"object","additionalProperties":false,"required":["node","text"],"properties":{"node":{"type":"string","minLength":1},"text":{"type":"string","maxLength":4096}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"nodeId":{"type":"string"},"readbackMatched":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.select_entry",
+      "contractVersion": "1.0",
+      "description": "按从零开始的索引选择当前控件中的条目。",
+      "params": {"type":"object","additionalProperties":false,"required":["node","index"],"properties":{"node":{"type":"string","minLength":1},"index":{"type":"integer","minimum":0,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"nodeId":{"type":"string"},"selectedIndex":{"type":["integer","null"]}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.select_entry_text",
+      "contractVersion": "1.0",
+      "description": "按文本匹配当前控件中的条目并选择，匹配不唯一时拒绝。",
+      "params": {"type":"object","additionalProperties":false,"required":["node","text"],"properties":{"node":{"type":"string","minLength":1},"text":{"type":"string","maxLength":4096}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"nodeId":{"type":"string"},"selectedIndex":{"type":["integer","null"]}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.set_entry_selected",
+      "contractVersion": "1.0",
+      "description": "设置当前条目的选中状态。索引从零开始，要求目标支持该操作。",
+      "params": {"type":"object","additionalProperties":false,"required":["node","index","selected"],"properties":{"node":{"type":"string","minLength":1},"index":{"type":"integer","minimum":0,"maximum":4294967295},"selected":{"type":"boolean"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"nodeId":{"type":"string"},"selected":{"type":"boolean"},"index":{"type":"integer"}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.set_checked",
+      "contractVersion": "1.0",
+      "description": "按布尔值设置当前可操作控件的勾选状态。",
+      "params": {"type":"object","additionalProperties":false,"required":["node","checked"],"properties":{"node":{"type":"string","minLength":1},"checked":{"type":"boolean"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"nodeId":{"type":"string"}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.set_value",
+      "contractVersion": "1.0",
+      "description": "设置当前控件的整数值。范围由实时控件约束。",
+      "params": {"type":"object","additionalProperties":false,"required":["node","value"],"properties":{"node":{"type":"string","minLength":1},"value":{"type":"integer","minimum":-2147483648,"maximum":2147483647}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"nodeId":{"type":"string"}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.open_game_menu",
+      "contractVersion": "1.0",
+      "description": "按当前城镇 HUD 节点打开游戏菜单。菜单是否打开另行观察。",
+      "params": {"type":"object","additionalProperties":false,"required":["node"],"properties":{"node":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.acknowledge_awakening",
+      "contractVersion": "1.0",
+      "description": "确认当前已读的觉醒提示，其他窗口不受影响。",
+      "params": {"type":"object","additionalProperties":false,"required":["node"],"properties":{"node":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}}}}}
+    },
+    {
+      "module": "ui",
+      "type": "action",
+      "id": "ui.return_to_town",
+      "contractVersion": "1.0",
+      "description": "按当前访房与菜单节点请求返回城镇。须明确接受原生退本代价，后续确认另行决定。",
+      "params": {"type":"object","additionalProperties":false,"required":["node","expectedVisitId","acceptPenalty"],"properties":{"node":{"type":"string","minLength":1},"expectedVisitId":{"type":"integer","minimum":1},"acceptPenalty":{"type":"boolean","const":true}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}}}}}
+    }
+  ]
+}

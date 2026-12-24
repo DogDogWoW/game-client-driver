@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "warehouse",
+      "type": "query",
+      "id": "warehouse.list",
+      "contractVersion": "1.0",
+      "description": "枚举可辨认的仓库归属与引用。同一归属下的不同仓库按引用区分。序号仅供展示，是否覆盖全部仓库见 complete。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["warehouses"],"properties":{
+          "warehouses":{"type":"array","items":{"type":"object","required":["ownerRef","warehouseRef"],"properties":{
+            "ownerRef":{"type":"string","minLength":1},"warehouseRef":{"type":"string","minLength":1},
+            "index":{"type":"integer","minimum":0},"selected":{"type":"boolean"},
+            "owner":{"type":"string"},"container":{"type":"string"},"capacity":{"type":["integer","null"],"minimum":0}
+          }}},
+          "windowRef":{"type":"string"},"vaultRef":{"type":["string","null"]},"vaultPresent":{"type":["boolean","null"]},
+          "selectedVault":{"type":["string","null"]},
+          "vaultControls":{"type":["object","null"],"properties":{
+            "showOffer":{"type":"boolean"},"offerVisible":{"type":"boolean"},"openOrUpgrade":{"type":"boolean"},
+            "deposit":{"type":"boolean"},"withdraw":{"type":"boolean"}
+          }},
+          "gold":{"type":["integer","null"],"minimum":0},
+          "warehouseGold":{"type":["integer","null"],"minimum":0,"description":"账号共享金币，只计一次。"},
+          "personalCapacity":{"type":["integer","null"],"minimum":0},"accountCapacity":{"type":["integer","null"],"minimum":0}
+        }},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "warehouse",
+      "type": "query",
+      "id": "warehouse.slots",
+      "contractVersion": "1.0",
+      "description": "按归属和当代仓库引用读取格位。换库或引用失效时拒绝，不自动切换到同号格。",
+      "params": {"type":"object","additionalProperties":false,"required":["ownerRef","warehouseRef"],"properties":{"ownerRef":{"type":"string","minLength":1},"warehouseRef":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["ownerRef","warehouseRef","slots"],"properties":{"ownerRef":{"type":"string","minLength":1},"warehouseRef":{"type":"string","minLength":1},"slots":{"type":"array","items":{"type":"object","required":["slot","occupancy"],"properties":{"slot":{"type":"integer","minimum":0},"occupancy":{"type":"string","enum":["unknown","empty","occupied"]},"instanceId":{"type":["string","null"]},"count":{"type":["integer","null"],"minimum":0},"itemId":{"type":["integer","null"],"minimum":0}}}}}},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    }
+  ]
+}

@@ -1,14 +1,16 @@
 use driver_api::{
-    ActionCapability, ActionEvidence, ActionOutcome, ApiVersion, DriverError, DriverV1, UiNode,
+    ActionCapability, ActionEvidence, ActionOutcome, ApiVersion, DriverError, DriverV1, EventDemand,
+    UiNode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -20,9 +22,39 @@ use uuid::Uuid;
 
 const RETENTION: Duration = Duration::from_secs(120);
 const MAX_EVENTS: usize = 1024;
+const MAX_ACTIONS: usize = 65_536;
+const MAX_PENDING_REPLIES: usize = 128;
+// At most one executing action and one queued replacement can need a stop.
+const STOP_RESERVE: usize = 2;
+const REPLAY_BATCH: usize = 16;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_SOURCE_INTERVAL_MS: u64 = 60_000;
 use driver_api::AGENT_API_VERSION;
+const RUNTIME_EVENTS: &[&str] = &[
+    "state.changed",
+    "action.accepted",
+    "action.started",
+    "action.dispatched",
+    "action.observed",
+    "action.rejected",
+    "action.failed",
+    "events.gap",
+    "ui.modal_opened",
+    "ui.modal_closed",
+];
 
 type Reply = Result<Value, DriverError>;
+
+// Keep contradictory delivery evidence intact for the caller and status replay.
+fn conflicting_dispatch(receipt: &Value) -> bool {
+    let detail = &receipt["detail"];
+    (receipt["status"] == "dispatched" || detail["dispatched"] == true)
+        && (detail["notExecuted"] == true
+            || detail["dispatched"] == false
+            || detail["code"]
+                .as_str()
+                .is_some_and(|code| code.eq_ignore_ascii_case("not_dispatched")))
+}
 
 struct PendingAction {
     id: String,
@@ -41,11 +73,32 @@ struct QueuedAction {
     expected_scope: Option<Value>,
 }
 
+impl QueuedAction {
+    // The old connection can no longer finish this accepted reply.
+    fn release_ack(&mut self, session_id: &str, ready: &Notify) {
+        if !self.armed && self.pending.context["sessionId"] == session_id {
+            self.armed = true;
+            ready.notify_one();
+        }
+    }
+}
+
 struct ActionRecord {
     issued: u128,
     body: Value,
     supersedes: Option<String>,
     reply: Reply,
+    // Only a driver-polled action gets an owner-only status window after completion.
+    deferred_receipt: Option<(String, Instant)>,
+}
+
+impl ActionRecord {
+    fn deferred_owner(&self) -> Option<&str> {
+        self.deferred_receipt
+            .as_ref()
+            .filter(|(_, completed)| completed.elapsed() < RETENTION)
+            .map(|(owner, _)| owner.as_str())
+    }
 }
 
 enum ActionResponse {
@@ -74,6 +127,31 @@ struct Event {
     #[serde(skip)]
     category: Option<String>,
     data: Value,
+}
+
+impl Event {
+    fn visible(&self, driver: &impl DriverV1, api: ApiVersion, filter: Option<&Subscription>) -> bool {
+        if RUNTIME_EVENTS.contains(&self.kind.as_str()) {
+            return true;
+        }
+        let target = filter
+            .filter(|_| api.minor >= 2)
+            .and_then(|filter| filter.target(&self.kind));
+        driver.capability_supported(&self.kind, api)
+            && event_filter_allowed(driver, &self.kind, target)
+            && driver.event_data_allowed(&self.kind, &self.data)
+    }
+}
+
+fn event_filter_allowed(driver: &impl DriverV1, kind: &str, target: Option<&Value>) -> bool {
+    if driver.event_is_sample(kind)
+        && target
+            .and_then(Value::as_object)
+            .is_none_or(|fields| fields.is_empty())
+    {
+        return false;
+    }
+    driver.event_filter_allowed(kind, target)
 }
 
 #[derive(Deserialize)]
@@ -183,9 +261,58 @@ struct Subscription {
     categories: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<Value>,
+    #[serde(rename = "sourceIntervalMs", skip_serializing_if = "Option::is_none")]
+    source_interval_ms: Option<u64>,
 }
 
 impl Subscription {
+    fn samples<'a>(
+        &'a self,
+        driver: &'a impl DriverV1,
+        api: ApiVersion,
+    ) -> impl Iterator<Item = &'a str> {
+        self.kinds.iter().map(String::as_str).filter(move |kind| {
+            api.minor >= 2
+                && !RUNTIME_EVENTS.contains(kind)
+                && driver.event_is_sample(kind)
+                && driver.instance_event_kinds().contains(kind)
+                && driver.capability_supported(kind, api)
+        })
+    }
+
+    // A replay cursor is not evidence that any sample was published since
+    // registration. Mixed filters use this boundary for sample kinds only.
+    fn sample_ack(
+        &self,
+        driver: &impl DriverV1,
+        api: ApiVersion,
+        cursor: u64,
+        latest: u64,
+    ) -> Option<Value> {
+        self.samples(driver, api).next()?;
+        let mut ack = json!(self);
+        ack["cursor"] = json!(cursor);
+        ack["samplingReady"] = json!(false);
+        ack["samplingAfter"] = json!(latest);
+        Some(ack)
+    }
+
+    fn reject_source_interval(params: &Value) -> Result<(), DriverError> {
+        if params.get("sourceIntervalMs").is_some() {
+            return Err(error(
+                "INVALID_PARAMS",
+                "sourceIntervalMs is only valid on events.subscribe",
+            ));
+        }
+        Ok(())
+    }
+
+    fn target(&self, kind: &str) -> Option<&Value> {
+        self.data
+            .as_ref()
+            .filter(|_| self.kinds.iter().any(|name| name == kind))
+    }
+
     fn matches(&self, event: &Event) -> bool {
         (self.kinds.contains(&event.kind)
             || event.category.as_deref()
@@ -231,6 +358,7 @@ impl Subscription {
                 string_list(params, "categories", false)?
             },
             data: params.get("data").cloned(),
+            source_interval_ms: None,
         };
         if !kind_required && params.get("kind").is_some() {
             filter.kinds.push(text(params, "kind")?.to_owned());
@@ -252,6 +380,86 @@ struct Session {
     disconnected: Option<Instant>,
 }
 
+impl Session {
+    fn retained(&self) -> bool {
+        self.disconnected.is_none_or(|when| when.elapsed() < RETENTION)
+    }
+}
+
+type SamplingTargets<'a> = HashMap<&'a str, HashMap<&'a Value, Option<u64>>>;
+
+struct WaitDemand {
+    // The waiting future owns the only strong reference. An abort, including
+    // connection revocation, therefore needs no asynchronous cleanup task.
+    alive: Weak<()>,
+    filters: Vec<Subscription>,
+}
+
+struct SessionDemand<'a> {
+    sessions: Option<&'a HashMap<String, Session>>,
+    waits: &'a [WaitDemand],
+    targets: OnceCell<SamplingTargets<'a>>,
+}
+
+impl<'a> SessionDemand<'a> {
+    // Drivers that never ask for sampling skip the subscription scan entirely.
+    fn by_kind(&self, kind: &str) -> Option<&HashMap<&'a Value, Option<u64>>> {
+        let sessions = self.sessions?;
+        self.targets
+            .get_or_init(|| Self::collect(sessions, self.waits))
+            .get(kind)
+    }
+
+    fn collect(
+        sessions: &'a HashMap<String, Session>,
+        waits: &'a [WaitDemand],
+    ) -> SamplingTargets<'a> {
+        let mut demand = SamplingTargets::new();
+        let permanent = sessions
+            .values()
+            .filter(|s| s.api_version.minor >= 2 && s.retained())
+            .flat_map(|session| {
+                let named = session
+                    .named_subscriptions
+                    .values()
+                    .map(|(filter, _)| filter);
+                session.subscription.iter().chain(named)
+            });
+        let temporary = waits.iter().flat_map(|wait| &wait.filters);
+        for filter in permanent.chain(temporary) {
+            let Some(data @ Value::Object(fields)) = &filter.data else {
+                continue;
+            };
+            if fields.is_empty() {
+                continue;
+            }
+            for kind in &filter.kinds {
+                // None (normal cadence) sorts before any throttled rate.
+                let requested = filter.source_interval_ms;
+                demand
+                    .entry(kind)
+                    .or_default()
+                    .entry(data)
+                    .and_modify(|ms| *ms = (*ms).min(requested))
+                    .or_insert(requested);
+            }
+        }
+        demand
+    }
+}
+
+impl EventDemand for SessionDemand<'_> {
+    fn targets(&self, kind: &str) -> Vec<&Value> {
+        self.by_kind(kind)
+            .map(|targets| targets.keys().copied().collect())
+            .unwrap_or_default()
+    }
+
+    fn source_interval_ms(&self, kind: &str, target: &Value) -> Option<u64> {
+        *self.by_kind(kind)?.get(target)?
+    }
+}
+
 struct Runtime<D> {
     driver: D,
     backend: Option<BackendIdentity>,
@@ -260,6 +468,7 @@ struct Runtime<D> {
     source_gap: Option<Event>,
     changed: watch::Sender<u64>,
     sessions: HashMap<String, Session>,
+    wait_demands: Vec<WaitDemand>,
     actions: HashMap<String, ActionRecord>,
     pending_action: Option<PendingAction>,
     queued_action: Option<QueuedAction>,
@@ -426,10 +635,32 @@ impl<D: DriverV1> Runtime<D> {
 
     fn prune(&mut self) {
         self.prune_events();
-        self.sessions.retain(|_, session| {
-            session
-                .disconnected
-                .is_none_or(|when| when.elapsed() < RETENTION)
+        let active_owner = self
+            .pending_action
+            .as_ref()
+            .and_then(|pending| pending.context["sessionId"].as_str());
+        let completed_owners = OnceCell::new();
+        self.sessions.retain(|id, session| {
+            // A host may abort serve_connection before its async cleanup runs.
+            if session.owner.as_ref().is_some_and(watch::Sender::is_closed) {
+                session.owner = None;
+                session.disconnected.get_or_insert_with(Instant::now);
+                if let Some(queued) = &mut self.queued_action {
+                    queued.release_ack(id, &self.action_ready);
+                }
+            }
+            // Keep the original credentials through execution and the terminal
+            // receipt window. This does not extend disconnected sampling demand.
+            session.retained()
+                || active_owner == Some(id.as_str())
+                || completed_owners
+                    .get_or_init(|| {
+                        self.actions
+                            .values()
+                            .filter_map(ActionRecord::deferred_owner)
+                            .collect::<HashSet<_>>()
+                    })
+                    .contains(id.as_str())
         });
         let now = self.action_now(unix_millis());
         self.actions.retain(|id, record| {
@@ -438,6 +669,7 @@ impl<D: DriverV1> Runtime<D> {
                 .is_some_and(|pending| &pending.id == id)
                 || self.queued_action.as_ref().is_some_and(|queued| &queued.pending.id == id)
                 || now.saturating_sub(record.issued) < RETENTION.as_millis()
+                || record.deferred_owner().is_some()
         });
     }
 
@@ -503,31 +735,51 @@ impl<D: DriverV1> Runtime<D> {
         (earliest, latest)
     }
 
-    fn next(&mut self, after: u64, filter: &Subscription) -> Result<Option<Event>, DriverError> {
+    fn next(
+        &mut self,
+        after: u64,
+        filter: &Subscription,
+        api: ApiVersion,
+    ) -> Result<Option<Event>, DriverError> {
         self.check_event_source()?;
         self.validate_cursor(after)?;
         Ok(self
             .events
             .iter()
             .map(|(_, event)| event)
-            .find(|event| event.event_seq > after && filter.matches_read(event))
+            .find(|event| {
+                event.event_seq > after
+                    && filter.matches_read(event)
+                    && event.visible(&self.driver, api, Some(filter))
+            })
             .cloned())
     }
 
-    fn event_kinds(&self) -> Vec<&'static str> {
-        let mut kinds = vec![
-            "state.changed",
-            "action.accepted",
-            "action.started",
-            "action.dispatched",
-            "action.observed",
-            "action.rejected",
-            "action.failed",
-            "events.gap",
-            "ui.modal_opened",
-            "ui.modal_closed",
-        ];
-        kinds.extend_from_slice(self.driver.event_kinds());
+    fn session_info(&self, api: ApiVersion) -> driver_api::DriverInfo {
+        let mut info = self.driver.info();
+        agent_capabilities(&mut info.capabilities, api);
+        info.capabilities
+            .retain(|name| self.driver.capability_supported(name, api));
+        info.extensions
+            .retain(|ext| self.driver.capability_supported(&ext.name, api));
+        if api.minor >= 2 && self.driver.supports_state_sample_times() {
+            info.capabilities.push(driver_api::STATE_SAMPLE_AGE.into());
+        }
+        if api.minor > 0 {
+            info.capabilities.push("events.subscribe".into());
+        }
+        info
+    }
+
+    fn event_kinds(&self, api: ApiVersion) -> Vec<&'static str> {
+        let mut kinds = RUNTIME_EVENTS.to_vec();
+        kinds.extend(
+            self.driver
+                .instance_event_kinds()
+                .iter()
+                .copied()
+                .filter(|kind| self.driver.capability_supported(kind, api)),
+        );
         kinds.sort_unstable();
         kinds.dedup();
         kinds
@@ -544,7 +796,6 @@ impl<D: DriverV1> Runtime<D> {
         }
         let mut snapshot = None;
         let mut resumed_subscriptions = None;
-        let info = self.driver.info();
         let (id, after) = if request.method == "session.open" {
             let api_version = if let Some(versions) = request.params.get("apiVersions") {
                 let versions: Vec<ApiVersion> = serde_json::from_value(versions.clone())
@@ -631,15 +882,19 @@ impl<D: DriverV1> Runtime<D> {
             }
             (id.to_owned(), after)
         };
-        let event_kinds = self.event_kinds();
         let api = self.sessions[&id].api_version;
+        let info = self.session_info(api);
+        let event_kinds = self.event_kinds(api);
         let mut discovery = json!({});
         if api.minor >= 2 {
-            self.add_discovery(&mut discovery, &event_kinds);
+            self.add_discovery(&mut discovery, &event_kinds, api);
         }
         let session = self.sessions.get_mut(&id).unwrap();
         if let Some(old) = session.owner.replace(owner.clone()) {
             old.send_replace(true);
+            if let Some(queued) = &mut self.queued_action {
+                queued.release_ack(&id, &self.action_ready);
+            }
         }
         session.disconnected = None;
         if let Some(cursors) = &resumed_subscriptions {
@@ -655,23 +910,27 @@ impl<D: DriverV1> Runtime<D> {
             session.named_subscriptions.clear();
         }
         *binding = Some((id.clone(), after));
-        let mut capabilities = info.capabilities;
-        agent_capabilities(&mut capabilities, api);
-        capabilities.retain(|capability| self.driver.capability_supported(capability, api));
-        if api.minor >= 2 && self.driver.supports_state_sample_times() {
-            capabilities.push(driver_api::STATE_SAMPLE_AGE.into());
-        }
-        if session.api_version.minor > 0 {
-            capabilities.push("events.subscribe".into());
-        }
         let mut result = json!({"sessionId":id,"instanceId":self.instance,"cursor":after,
             "resumeToken":session.resume_token,"apiVersion":session.api_version,
-            "driverApiVersion":info.api,"capabilities":capabilities,"extensions":info.extensions,"eventKinds":event_kinds});
+            "driverApiVersion":info.api,"capabilities":info.capabilities,"extensions":info.extensions,"eventKinds":event_kinds});
         if session.api_version.minor > 0 {
-            result["subscription"] = session
-                .subscription
-                .as_ref()
-                .map_or_else(|| json!({"kinds":[]}), |filter| json!(filter));
+            result["subscription"] = session.subscription.as_ref().map_or_else(
+                || json!({"kinds":[]}),
+                |filter| {
+                    filter
+                        .sample_ack(&self.driver, api, after, *self.changed.borrow())
+                        .unwrap_or_else(|| json!(filter))
+                },
+            );
+        }
+        if resumed_subscriptions.is_some() {
+            let latest = *self.changed.borrow();
+            for (name, (filter, cursor)) in &session.named_subscriptions {
+                if let Some(mut ack) = filter.sample_ack(&self.driver, api, *cursor, latest) {
+                    ack["subscriptionId"] = json!(name);
+                    result["subscriptionAcks"][name] = ack;
+                }
+            }
         }
         if let Some(snapshot) = snapshot {
             result["snapshot"] = snapshot;
@@ -682,6 +941,9 @@ impl<D: DriverV1> Runtime<D> {
             result["eventCategories"] = discovery["eventCategories"].take();
             result["eventCapabilities"] = discovery["eventCapabilities"].take();
             result["actionCapabilities"] = discovery["actionCapabilities"].take();
+            if let Some(close) = discovery.get_mut("closeAction") {
+                result["closeAction"] = close.take();
+            }
             result["uiReadCapabilities"] = discovery["uiReadCapabilities"].take();
             if let Some(cursors) = resumed_subscriptions {
                 result["subscriptionCursors"] = json!(cursors);
@@ -690,11 +952,24 @@ impl<D: DriverV1> Runtime<D> {
         Ok(result)
     }
 
-    fn add_discovery(&self, result: &mut Value, event_kinds: &[&str]) {
-        let mut actions = self.driver.action_capabilities().to_vec();
+    fn add_discovery(&self, result: &mut Value, event_kinds: &[&str], api: ApiVersion) {
+        let mut actions = self.driver.instance_action_capabilities().to_vec();
+        actions.retain(|action| {
+            self.driver
+                .capability_supported(&format!("act.{}", action.kind), api)
+        });
         if !actions.iter().any(|action| action.kind == "stop_action") {
-            actions.push(ActionCapability { kind: "stop_action", evidence: ActionEvidence::DispatchOnly,
-                transport: "agent_runtime", scenes: &[] });
+            actions.push(ActionCapability {
+                kind: "stop_action",
+                evidence: ActionEvidence::DispatchOnly,
+                transport: "agent_runtime",
+                scenes: &[],
+            });
+        }
+        if let Some((kind, version)) = self.driver.close_action() {
+            if actions.iter().any(|action| action.kind == kind) {
+                result["closeAction"] = json!({"kind":kind,"contractVersion":version});
+            }
         }
         result["actionCapabilities"] = json!(actions);
         result["uiReadCapabilities"] = json!(self.driver.ui_read_capabilities());
@@ -728,11 +1003,19 @@ impl<D: DriverV1> Runtime<D> {
         let event_capabilities: Vec<_> = event_kinds
             .iter()
             .map(|kind| {
-                json!({
+                let mut capability = json!({
                     "kind":kind,
                     "category":self.driver.event_category(kind),
                     "scenes":self.driver.event_scenes(kind),
-                })
+                });
+                if !RUNTIME_EVENTS.contains(kind) && self.driver.event_is_sample(kind) {
+                    capability["delivery"] = json!("sample");
+                    if self.driver.source_interval_supported(kind) {
+                        capability["sourceIntervalMs"] =
+                            json!({"minimum":1,"maximum":MAX_SOURCE_INTERVAL_MS});
+                    }
+                }
+                capability
             })
             .collect();
         result["eventCapabilities"] = json!(event_capabilities);
@@ -774,9 +1057,7 @@ impl<D: DriverV1> Runtime<D> {
             return Ok(Some(event));
         }
         let mut selected = None;
-        if api.minor > 0 && session.subscription.is_none() {
-            *after = latest;
-        } else {
+        if api.minor == 0 || session.subscription.is_some() {
             self.validate_cursor(*after)?;
             let subscription = &self.sessions[session_id].subscription;
             selected = self.events.iter().map(|(_, event)| event).find(|event| {
@@ -785,7 +1066,12 @@ impl<D: DriverV1> Runtime<D> {
                         || subscription
                             .as_ref()
                             .is_some_and(|filter| filter.matches_push(event, api)))
+                    && event.visible(&self.driver, api, subscription.as_ref())
             });
+        }
+        // A busy named subscription must not make an idle default filter expire.
+        if selected.is_none() {
+            *after = latest;
         }
         let subscriptions = &mut self
             .sessions
@@ -801,7 +1087,9 @@ impl<D: DriverV1> Runtime<D> {
             }
             let next =
                 self.events.iter().map(|(_, event)| event).find(|event| {
-                    event.event_seq > *cursor && subscription.matches_push(event, api)
+                    event.event_seq > *cursor
+                        && subscription.matches_push(event, api)
+                        && event.visible(&self.driver, api, Some(subscription))
                 });
             if let Some(next) = next {
                 if selected.is_none_or(|current| next.event_seq < current.event_seq) {
@@ -830,7 +1118,6 @@ impl<D: DriverV1> Runtime<D> {
             }
             Ok(Some(event_value(event, api, selected_id.as_deref())))
         } else {
-            *after = latest;
             Ok(None)
         }
     }
@@ -848,20 +1135,59 @@ impl<D: DriverV1> Runtime<D> {
         } else {
             None
         };
-        let mut cursor = *self.changed.borrow();
+        let latest = *self.changed.borrow();
+        let mut cursor = latest;
         let unsubscribe = request.method == "events.unsubscribe";
-        let subscription = if unsubscribe {
-            Subscription::default()
+        let mut subscription = Subscription::default();
+        if unsubscribe {
+            Subscription::reject_source_interval(&request.params)?;
         } else {
             self.check_event_source()?;
-            let subscription = Subscription::parse(&request.params, api.minor == 1)?;
+            subscription = Subscription::parse(&request.params, api.minor == 1)?;
+            if api.minor >= 2
+                && subscription.kinds.iter().any(|kind| {
+                    !RUNTIME_EVENTS.contains(&kind.as_str())
+                        && !event_filter_allowed(&self.driver, kind, subscription.data.as_ref())
+                })
+            {
+                return Err(error(
+                    "INVALID_PARAMS",
+                    "Event requires a valid explicit target",
+                ));
+            }
+            if let Some(interval) = request.params.get("sourceIntervalMs") {
+                if api.minor < 2 {
+                    return Err(error(
+                        "INCOMPATIBLE_API",
+                        "sourceIntervalMs requires Agent API 1.2",
+                    ));
+                }
+                if subscription.kinds.len() != 1
+                    || !subscription.categories.is_empty()
+                    || !subscription
+                        .samples(&self.driver, api)
+                        .any(|kind| self.driver.source_interval_supported(kind))
+                {
+                    return Err(error(
+                        "INVALID_PARAMS",
+                        "sourceIntervalMs requires one supported sample kind and explicit target",
+                    ));
+                }
+                subscription.source_interval_ms = Some(
+                    interval
+                        .as_u64()
+                        .filter(|ms| (1..=MAX_SOURCE_INTERVAL_MS).contains(ms))
+                        .ok_or_else(|| error("INVALID_PARAMS", "Invalid sourceIntervalMs"))?,
+                );
+            }
             if request.params.get("cursor").is_some() {
                 cursor = crate::cursor(&request.params)?;
                 self.validate_cursor(cursor)?;
             }
-            subscription
-        };
-        let mut result = json!(subscription);
+        }
+        let mut result = subscription
+            .sample_ack(&self.driver, api, cursor, latest)
+            .unwrap_or_else(|| json!(subscription));
         result["cursor"] = json!(cursor);
         let session = self.sessions.get_mut(session_id).unwrap();
         if let Some(id) = subscription_id {
@@ -909,8 +1235,59 @@ impl<D: DriverV1> Runtime<D> {
         json!({"snapshot":snapshot,"cursor":cursor})
     }
 
+    fn prepare_wait(
+        &mut self,
+        filters: &[Subscription],
+        api: ApiVersion,
+        after: u64,
+    ) -> Result<(watch::Receiver<u64>, Option<Arc<()>>), DriverError> {
+        self.check_event_source()?;
+        self.validate_cursor(after)?;
+        let updates = self.changed.subscribe();
+        let mut samples = Vec::new();
+        for filter in filters {
+            let kinds: Vec<_> = filter
+                .samples(&self.driver, api)
+                .map(str::to_owned)
+                .collect();
+            if kinds.is_empty() {
+                continue;
+            }
+            if kinds
+                .iter()
+                .any(|kind| !event_filter_allowed(&self.driver, kind, filter.data.as_ref()))
+            {
+                return Err(error(
+                    "INVALID_PARAMS",
+                    "Sample waits require a valid explicit target",
+                ));
+            }
+            samples.push(Subscription {
+                kinds,
+                data: filter.data.clone(),
+                ..Subscription::default()
+            });
+        }
+        if samples.is_empty() {
+            return Ok((updates, None));
+        }
+        let alive = Arc::new(());
+        self.wait_demands.retain(|w| w.alive.strong_count() > 0);
+        self.wait_demands.push(WaitDemand {
+            alive: Arc::downgrade(&alive),
+            filters: samples,
+        });
+        Ok((updates, Some(alive)))
+    }
+
     fn poll_driver(&mut self) {
-        for event in self.driver.poll() {
+        self.wait_demands.retain(|w| w.alive.strong_count() > 0);
+        let demand = SessionDemand {
+            sessions: self.source_gap.is_none().then_some(&self.sessions),
+            waits: &self.wait_demands,
+            targets: OnceCell::new(),
+        };
+        for event in self.driver.poll_with_demand(&demand) {
             self.publish(event.kind, event.data);
         }
     }
@@ -930,6 +1307,10 @@ impl<D: DriverV1> Runtime<D> {
             if let Some(outcome) = self.driver.poll_action() {
                 let pending = self.pending_action.take().unwrap();
                 let result = self.finish_action(&pending.id, outcome);
+                if let Some(owner) = pending.context["sessionId"].as_str() {
+                    self.actions.get_mut(&pending.id).unwrap().deferred_receipt =
+                        Some((owner.into(), Instant::now()));
+                }
                 self.operation_receipt(&pending.context, &result, false);
                 self.resolve_predecessor(&pending, &result);
                 pending.outcome.send_replace(Some(result));
@@ -937,7 +1318,11 @@ impl<D: DriverV1> Runtime<D> {
         }
         for event in self.driver.take_completed_action_events() {
             if event.data["actionId"].as_str().is_some_and(|id| {
-                self.actions.get(id).is_some_and(|record| record.reply.is_ok())
+                self.actions.get(id).is_some_and(|record| {
+                    record.reply.as_ref().is_ok_and(|receipt| {
+                        receipt["detail"]["notExecuted"] != true && !conflicting_dispatch(receipt)
+                    })
+                })
             }) {
                 self.publish(event.kind, event.data);
             }
@@ -1191,18 +1576,36 @@ impl<D: DriverV1> Runtime<D> {
         let result = match request.method.as_str() {
             "extension" => text(params, "name").and_then(|name| {
                 self.check_event_source()?;
+                let api = self.sessions[id].api_version;
+                if !self.driver.capability_supported(name, api) {
+                    return Err(error("INCOMPATIBLE_API", "Extension unavailable for this API"));
+                }
+                let args = &params["args"];
+                if self.driver.extension_is_write(name, args, api)?
+                    && (self.pending_action.is_some() || self.queued_action.is_some())
+                {
+                    return Err(error("ACTION_BUSY", "Another action is still pending"));
+                }
                 self.operation_log(&context, "started", json!({}));
-                self.driver.extension(name, params["args"].clone())
+                self.driver.extension_for_api(name, args.clone(), api)
             }),
             "action.status" => text(params, "actionId").and_then(|action_id| {
-                action_time(action_id, self.action_now(unix_millis()))?;
-                if self.sessions[id].api_version.minor >= 2 {
+                // Always advance the replay floor, even on an extended status lookup.
+                let now = self.action_now(unix_millis());
+                let api12 = self.sessions[id].api_version.minor >= 2;
+                let record = self.actions.get(action_id);
+                let owns_deferred = api12 && (self.pending_action.as_ref().is_some_and(|pending| {
+                    pending.id == action_id && pending.context["sessionId"] == id
+                }) || record.and_then(ActionRecord::deferred_owner) == Some(id));
+                if !owns_deferred {
+                    action_time(action_id, now)?;
+                }
+                if api12 {
                     if let Some((pending, stage)) = self.active_action(action_id) {
                         return Ok(self.accepted_action(pending, stage));
                     }
                 }
-                self.actions
-                    .get(action_id)
+                record
                     .map(|record| record.reply.clone())
                     .unwrap_or_else(|| {
                         Err(error("ACTION_UNKNOWN", "Action receipt is not recorded"))
@@ -1223,10 +1626,10 @@ impl<D: DriverV1> Runtime<D> {
             .is_some_and(|record| record.body == params["action"] &&
                 record.supersedes.as_deref() == params["supersedesActionId"].as_str());
         self.operation_log(&context, "received", json!({"replayed":replayed}));
-        let defer = self.sessions[id].api_version.minor >= 2;
+        let api = self.sessions[id].api_version;
         let accept_only = match params.get("waitFor") {
             None => false,
-            Some(_) if !defer => {
+            Some(_) if api.minor < 2 => {
                 let reply = Err(error("INCOMPATIBLE_API", "waitFor requires Agent API 1.2"));
                 self.operation_receipt(&context, &reply, replayed);
                 return ActionResponse::Ready(reply);
@@ -1238,7 +1641,7 @@ impl<D: DriverV1> Runtime<D> {
                 return ActionResponse::Ready(reply);
             }
         };
-        match self.action(params, &context, defer) {
+        match self.action(params, &context, api) {
             ActionResponse::Ready(result) => {
                 self.operation_receipt(&context, &result, replayed);
                 ActionResponse::Ready(result)
@@ -1412,16 +1815,11 @@ impl<D: DriverV1> Runtime<D> {
         match request.method.as_str() {
             "ping" => Ok(json!({"instanceId": self.instance})),
             "info" => {
-                let mut info = self.driver.info();
-                agent_capabilities(&mut info.capabilities, api);
-                info.capabilities.retain(|capability| self.driver.capability_supported(capability, api));
-                if api.minor >= 2 && self.driver.supports_state_sample_times() {
-                    info.capabilities.push(driver_api::STATE_SAMPLE_AGE.into());
-                }
+                let info = self.session_info(api);
                 let mut result = json!(info);
-                let event_kinds = self.event_kinds();
+                let event_kinds = self.event_kinds(api);
                 if api.minor >= 2 {
-                    self.add_discovery(&mut result, &event_kinds);
+                    self.add_discovery(&mut result, &event_kinds, api);
                     self.add_identity(&mut result);
                 }
                 result["eventKinds"] = json!(event_kinds);
@@ -1482,6 +1880,7 @@ impl<D: DriverV1> Runtime<D> {
                 "This method requires Agent API 1.2",
             )),
             "events.recent" => {
+                Subscription::reject_source_interval(params)?;
                 let filter = Subscription::parse(params, false)?;
                 self.poll_driver();
                 self.check_event_source()?;
@@ -1490,6 +1889,7 @@ impl<D: DriverV1> Runtime<D> {
                     .iter()
                     .rev()
                     .filter(|(_, event)| filter.matches_read(event))
+                    .filter(|(_, event)| event.visible(&self.driver, api, Some(&filter)))
                     .take(8)
                     .map(|(_, event)| event_value(event, api, None))
                     .collect();
@@ -1498,6 +1898,7 @@ impl<D: DriverV1> Runtime<D> {
             }
             "events" => {
                 self.check_event_source()?;
+                Subscription::reject_source_interval(params)?;
                 let after = cursor(params)?;
                 let current = self.validate_cursor(after)?;
                 let filter = if api.minor >= 2 {
@@ -1510,6 +1911,7 @@ impl<D: DriverV1> Runtime<D> {
                     .iter()
                     .filter(|(_, event)| event.event_seq > after)
                     .filter(|(_, event)| filter.matches_read(event))
+                    .filter(|(_, event)| event.visible(&self.driver, api, Some(&filter)))
                     .map(|(_, event)| event_value(event, api, None))
                     .collect();
                 Ok(json!({"events":events,"cursor":current}))
@@ -1560,8 +1962,8 @@ impl<D: DriverV1> Runtime<D> {
         }
     }
 
-    fn action(&mut self, params: &Value, context: &Value, defer: bool) -> ActionResponse {
-        let result = self.dispatch_action(params, context, defer);
+    fn action(&mut self, params: &Value, context: &Value, api: ApiVersion) -> ActionResponse {
+        let result = self.dispatch_action(params, context, api);
         result.unwrap_or_else(|failure| ActionResponse::Ready(Err(failure)))
     }
 
@@ -1585,21 +1987,34 @@ impl<D: DriverV1> Runtime<D> {
         let predecessor = self.queued_action.as_ref()
             .filter(|item| item.pending.id == pending.id)
             .and_then(|item| item.predecessor.as_deref());
-        json!({"actionId":pending.id, "status":"accepted", "cursor":pending.accepted_cursor,
+        let mut receipt = json!({"actionId":pending.id, "status":"accepted", "cursor":pending.accepted_cursor,
             "detail":{"stage":stage,"stopRequested":pending.stop_requested,
-                      "state":state,"stateCursor":self.snapshot_cursor,"waitingForActionId":predecessor}})
+                      "state":state,"stateCursor":self.snapshot_cursor,"waitingForActionId":predecessor}});
+        if stage == "executing" {
+            if let Some(progress) = self.driver.action_progress() {
+                receipt["detail"]["progress"] = progress;
+            }
+        }
+        receipt
     }
 
-    fn stop_target(&mut self, target: &str, session: &Value) -> Result<ActionOutcome, DriverError> {
-        let (item, stage) = self
-            .active_action(target)
+    fn owned_active(
+        &self,
+        target: &str,
+        session: &Value,
+    ) -> Result<(&PendingAction, &'static str), DriverError> {
+        self.active_action(target)
             .filter(|(item, _)| session.is_string() && &item.context["sessionId"] == session)
             .ok_or_else(|| {
                 error(
                     "ACTION_NOT_PENDING",
                     "The session does not own the pending target action",
                 )
-            })?;
+            })
+    }
+
+    fn stop_target(&mut self, target: &str, session: &Value) -> Result<ActionOutcome, DriverError> {
+        let (item, stage) = self.owned_active(target, session)?;
         if stage == "queued" {
             let queued = self.queued_action.take().unwrap();
             self.finish_unstarted(queued.pending, "ACTION_CANCELLED");
@@ -1637,10 +2052,14 @@ impl<D: DriverV1> Runtime<D> {
             return;
         };
         let holds_input = self.driver.action_holds_input(&pending.action);
-        if result
-            .as_ref()
-            .is_ok_and(|receipt| !holds_input || receipt["detail"]["released"] == true)
-        {
+        if result.as_ref().is_ok_and(|receipt| {
+            let detail = &receipt["detail"];
+            !conflicting_dispatch(receipt)
+                && (!holds_input || detail["released"] == true)
+                && (!self.driver.guard_queued_actions()
+                    || (detail["released"] != false
+                        && (queued.pending.immediate || detail["code"] != "OUTCOME_UNKNOWN")))
+        }) {
             queued.predecessor = None;
         } else {
             let queued = self.queued_action.take().unwrap();
@@ -1690,8 +2109,9 @@ impl<D: DriverV1> Runtime<D> {
         &mut self,
         params: &Value,
         context: &Value,
-        defer: bool,
+        api: ApiVersion,
     ) -> Result<ActionResponse, DriverError> {
+        let defer = api.minor >= 2;
         let id = text(params, "actionId")?;
         let issued = action_time(id, self.action_now(unix_millis()))?;
         let body = &params["action"];
@@ -1708,13 +2128,18 @@ impl<D: DriverV1> Runtime<D> {
         }
         let kind = text(body, "kind")?;
         let runtime_stop = kind == "stop_action";
-        let api = if defer { AGENT_API_VERSION } else { ApiVersion::V1 };
         if runtime_stop && !defer {
             return Err(error("INCOMPATIBLE_API", "stop_action requires Agent API 1.2"));
         }
         if runtime_stop {
             text(body, "targetActionId")?;
+            if body.as_object().is_none_or(|fields| fields.len() != 2) {
+                return Err(error("INVALID_PARAMS", "stop_action accepts only kind and targetActionId"));
+            }
         } else {
+            if !self.driver.capability_supported(&format!("act.{kind}"), api) {
+                return Err(error("INCOMPATIBLE_API", "Action unavailable for this API"));
+            }
             self.driver.validate_action(body, api)?;
         }
         if let Some(record) = self.actions.get(id) {
@@ -1734,6 +2159,22 @@ impl<D: DriverV1> Runtime<D> {
             }
             return Ok(ActionResponse::Ready(record.reply.clone()));
         }
+        let lifecycle = self
+            .driver
+            .close_action()
+            .is_some_and(|(name, version)| kind == name && body["contractVersion"] == version);
+        // Never cancel another operation for a malformed or unconfirmed close.
+        if lifecycle
+            && (!defer
+                || body["args"]["pid"] != std::process::id()
+                || body["args"]["confirm"] != true
+                || supersedes.is_some())
+        {
+            return Err(error(
+                "INVALID_PARAMS",
+                "Expected a confirmed close for this process",
+            ));
+        }
         let targeted = self.driver.targeted_control(kind);
         if !runtime_stop && targeted.is_none() {
             self.check_event_source()?;
@@ -1750,16 +2191,61 @@ impl<D: DriverV1> Runtime<D> {
                 return Err(error(code, "The target action kind is not pending"));
             }
         }
-        if self.actions.len() >= 65536 {
-            return Err(error(
-                "ACTION_LIMIT",
-                "Wait for older action receipts to expire",
-            ));
+        if self.actions.len() >= MAX_ACTIONS {
+            // Never evict a replay guard to admit a stop. Only the owner of an
+            // actual pending target may spend a reserved control receipt.
+            let admitted = if runtime_stop {
+                let (item, stage) =
+                    self.owned_active(text(body, "targetActionId")?, &context["sessionId"])?;
+                // A refused stop must not spend the queued replacement's last
+                // slot. The replacement may start as soon as its predecessor ends.
+                let reserve = usize::from(stage == "executing" && self.queued_action.is_some());
+                !item.stop_requested && self.actions.len() < MAX_ACTIONS + STOP_RESERVE - reserve
+            } else {
+                false
+            };
+            if !admitted {
+                return Err(error(
+                    "ACTION_LIMIT",
+                    "Wait for older action receipts to expire",
+                ));
+            }
         }
         let control = runtime_stop || targeted.is_some();
         let mut predecessor = None;
         let mut expected_scope = None;
-        if let Some(target) = supersedes {
+        if !control {
+            self.driver.action_ready()?;
+        }
+        if !control
+            && self
+                .queued_action
+                .as_ref()
+                .is_some_and(|q| q.pending.immediate)
+        {
+            return Err(error(
+                "ACTION_BUSY",
+                "A close is waiting for the active operation",
+            ));
+        }
+        if lifecycle {
+            let session = &context["sessionId"];
+            // Establish ownership of both slots before touching either one.
+            if let Some(active) = &self.pending_action {
+                self.owned_active(&active.id, session)?;
+                predecessor = Some(active.id.clone());
+            }
+            let queued = self.queued_action.as_ref().map(|q| q.pending.id.clone());
+            if let Some(id) = &queued {
+                self.owned_active(id, session)?;
+            }
+            if let Some(id) = &predecessor {
+                self.stop_target(id, session)?;
+            }
+            if let Some(id) = queued {
+                self.stop_target(&id, session)?;
+            }
+        } else if let Some(target) = supersedes {
             if control {
                 return Err(error(
                     "INVALID_PARAMS",
@@ -1767,15 +2253,7 @@ impl<D: DriverV1> Runtime<D> {
                 ));
             }
             let session = &context["sessionId"];
-            let (_, stage) = self
-                .active_action(target)
-                .filter(|(item, _)| session.is_string() && &item.context["sessionId"] == session)
-                .ok_or_else(|| {
-                    error(
-                        "ACTION_NOT_PENDING",
-                        "The session does not own the pending target action",
-                    )
-                })?;
+            let (_, stage) = self.owned_active(target, session)?;
             if stage == "executing" && self.queued_action.is_some() {
                 return Err(error(
                     "ACTION_BUSY",
@@ -1802,6 +2280,14 @@ impl<D: DriverV1> Runtime<D> {
                     && (asynchronous || kind != "close")))
         {
             return Err(error("ACTION_BUSY", "Another action is still pending"));
+        } else if asynchronous && !control && self.driver.guard_queued_actions() {
+            if self.snapshot.is_none() {
+                self.read_state()?;
+            }
+            expected_scope = self
+                .snapshot
+                .as_ref()
+                .map(|state| self.driver.control_scope(state));
         }
         self.actions.insert(
             id.into(),
@@ -1810,6 +2296,7 @@ impl<D: DriverV1> Runtime<D> {
                 body: body.clone(),
                 supersedes: supersedes.map(str::to_owned),
                 reply: Err(error("OUTCOME_UNKNOWN", "Action dispatch has not returned")),
+                deferred_receipt: None,
             },
         );
         self.publish("action.accepted", json!({"actionId": id}));
@@ -1817,16 +2304,18 @@ impl<D: DriverV1> Runtime<D> {
         let pending = PendingAction {
             id: id.into(),
             action: body.clone(),
-            immediate: control || kind == "close",
+            immediate: control || lifecycle || kind == "close",
             context: context.clone(),
             accepted_cursor: *self.changed.borrow(),
             stop_requested: false,
             outcome: sender,
         };
-        if asynchronous && !control {
+        if (asynchronous && !control) || (lifecycle && predecessor.is_some()) {
             self.queued_action = Some(QueuedAction {
                 pending,
-                armed: false,
+                // Ordinary accepted actions are armed after their ACK is sent.
+                // Synchronous close waits here for the owner's release evidence.
+                armed: !asynchronous,
                 predecessor,
                 expected_scope,
             });
@@ -1883,8 +2372,14 @@ impl<D: DriverV1> Runtime<D> {
 
     fn finish_action(&mut self, id: &str, outcome: Result<ActionOutcome, DriverError>) -> Reply {
         let result = outcome.map(|outcome| {
-            self.driver.action_completed(id, &outcome);
             let mut value = json!(outcome);
+            if !conflicting_dispatch(&value) {
+                if outcome.detail["notExecuted"] == true {
+                    value["status"] = json!(driver_api::ActionPhase::Rejected);
+                } else {
+                    self.driver.action_completed(id, &outcome);
+                }
+            }
             value["actionId"] = json!(id);
             value
         });
@@ -1894,11 +2389,21 @@ impl<D: DriverV1> Runtime<D> {
     fn store_action_result(&mut self, id: &str, result: Reply) -> Reply {
         self.actions.get_mut(id).unwrap().reply = result.clone();
         match &result {
+            Ok(receipt) if conflicting_dispatch(receipt) => self.publish(
+                "action.failed",
+                json!({"actionId":id,"code":"OUTCOME_UNKNOWN",
+                    "message":"Conflicting dispatch evidence","receipt":receipt}),
+            ),
             Ok(outcome) if outcome["status"] != "accepted" => {
                 let status = outcome["status"].as_str().unwrap_or("completed");
                 self.publish(format!("action.{status}"), outcome.clone());
             }
             Ok(_) => {}
+            Err(failure) if failure.code.eq_ignore_ascii_case("not_dispatched") => self.publish(
+                "action.rejected",
+                json!({"actionId":id,"status":"rejected","code":failure.code,"message":failure.message,
+                    "detail":{"code":failure.code,"notExecuted":true}}),
+            ),
             Err(failure) => self.publish(
                 "action.failed",
                 json!({"actionId":id,"code":failure.code,"message":failure.message}),
@@ -2214,6 +2719,7 @@ async fn wait_panel<D: DriverV1>(
 }
 
 async fn wait<D: DriverV1>(state: Arc<Mutex<Runtime<D>>>, params: Value, api: ApiVersion) -> Reply {
+    Subscription::reject_source_interval(&params)?;
     if params.get("sequence").is_some() {
         return wait_sequence(&state, &params, api).await;
     }
@@ -2232,12 +2738,15 @@ async fn wait<D: DriverV1>(state: Arc<Mutex<Runtime<D>>>, params: Value, api: Ap
         }
     };
     let timeout = Duration::from_millis(params["timeoutMs"].as_u64().unwrap_or(30000));
-    let mut updates = state.lock().await.changed.subscribe();
+    let (mut updates, _demand) = state
+        .lock()
+        .await
+        .prepare_wait(std::slice::from_ref(&filter), api, after)?;
     let result = tokio::time::timeout(timeout, async {
         loop {
             {
                 let mut runtime = state.lock().await;
-                if let Some(event) = runtime.next(after, &filter)? {
+                if let Some(event) = runtime.next(after, &filter, api)? {
                     return Ok(json!({"event":event_value(&event, api, None)}));
                 }
                 after = *runtime.changed.borrow();
@@ -2283,7 +2792,11 @@ async fn wait_sequence<D: DriverV1>(
     let filters = steps
         .iter()
         .map(|step| {
-            let filter = Subscription::parse(step, false)?;
+            Subscription::reject_source_interval(step)?;
+            let mut filter = Subscription::parse(step, false)?;
+            if filter.data.is_none() {
+                filter.data = params.get("data").cloned();
+            }
             if filter.is_empty() {
                 return Err(error(
                     "INVALID_PARAMS",
@@ -2296,7 +2809,7 @@ async fn wait_sequence<D: DriverV1>(
     let shared = params.get("data");
     let mut after = cursor(params)?;
     let deadline = wait_deadline(params)?;
-    let mut updates = state.lock().await.changed.subscribe();
+    let (mut updates, _demand) = state.lock().await.prepare_wait(&filters, api, after)?;
     let mut matched = Vec::with_capacity(filters.len());
     loop {
         {
@@ -2309,7 +2822,8 @@ async fn wait_sequence<D: DriverV1>(
                 {
                     continue;
                 }
-                if filters[matched.len()].matches(event) {
+                let filter = &filters[matched.len()];
+                if filter.matches(event) && event.visible(&runtime.driver, api, Some(filter)) {
                     matched.push(event_value(event, api, None));
                     if matched.len() == filters.len() {
                         return Ok(
@@ -2332,7 +2846,11 @@ async fn wait_sequence<D: DriverV1>(
 async fn send(writer: &mut (impl AsyncWriteExt + Unpin), value: Value) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(&value)?;
     bytes.push(b'\n');
-    writer.write_all(&bytes).await
+    // A partial frame cannot be retried. Close this stream and leave recovery
+    // to the consumer's last confirmed cursor and the original action ID.
+    tokio::time::timeout(WRITE_TIMEOUT, writer.write_all(&bytes))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Agent write timed out"))?
 }
 
 async fn event_response<D: DriverV1>(
@@ -2366,15 +2884,31 @@ async fn connection<D: DriverV1>(
     let mut updates = state.lock().await.changed.subscribe();
     let active = async {
         loop {
-            // Drain available replay before waiting for more requests or notifications.
-            if let Some((id, after)) = &mut binding {
-                let next = state.lock().await.next_push(id, after);
+            // Preserve event order, but give replies and requests a turn between batches.
+            let mut sent = 0;
+            let mut watching = false;
+            while sent < REPLAY_BATCH {
+                let Some((id, after)) = &mut binding else { break };
+                let next = {
+                    let mut runtime = state.lock().await;
+                    if *revoked.borrow() {
+                        return Ok(());
+                    }
+                    let session = &runtime.sessions[id];
+                    watching = session.api_version.minor == 0
+                        || session.subscription.is_some()
+                        || !session.named_subscriptions.is_empty();
+                    if !watching {
+                        break;
+                    }
+                    runtime.next_push(id, after)
+                };
                 match next {
                     Ok(Some(event)) => {
                         send(&mut writer, event).await?;
-                        continue;
+                        sent += 1;
                     }
-                    Ok(None) => {}
+                    Ok(None) => break,
                     Err(failure) => {
                         let runtime = state.lock().await;
                         let api = runtime.sessions[id].api_version;
@@ -2388,7 +2922,7 @@ async fn connection<D: DriverV1>(
                         let event = Event {
                             event_seq: *after,
                             kind: "events.gap".into(),
-                category: Some("events".into()),
+                            category: Some("events".into()),
                             data,
                         };
                         send(&mut writer, event_value(&event, api, None)).await?;
@@ -2397,6 +2931,10 @@ async fn connection<D: DriverV1>(
                 }
             }
             tokio::select! {
+                biased;
+                Some(Ok(reply)) = pending.join_next(), if !pending.is_empty() => {
+                    send(&mut writer, reply).await?;
+                }
                 line = lines.next_line() => {
                     let Some(line) = line? else { return Ok(()); };
                     let request = match serde_json::from_str::<Request>(&line) {
@@ -2448,7 +2986,9 @@ async fn connection<D: DriverV1>(
                             let mut runtime = state.lock().await;
                             if *revoked.borrow() { return Ok(()); }
                             let id = &binding.as_ref().unwrap().0;
-                            if pending.len() >= 128 {
+                            // stop_action is synchronous and never adds a task to pending.
+                            if pending.len() >= MAX_PENDING_REPLIES
+                                && request.params["action"]["kind"] != "stop_action" {
                                 Err(error("ACTION_LIMIT", "Too many pending replies"))
                             } else {
                                 match runtime.begin_action(id, &request) {
@@ -2496,10 +3036,8 @@ async fn connection<D: DriverV1>(
                     }
                     sent?;
                 }
-                _ = updates.changed() => {}
-                Some(Ok(reply)) = pending.join_next(), if !pending.is_empty() => {
-                    send(&mut writer, reply).await?;
-                }
+                _ = updates.changed(), if watching => {}
+                _ = std::future::ready(()), if sent == REPLAY_BATCH => {}
             }
         }
     };
@@ -2570,6 +3108,7 @@ impl<D: DriverV1> DriverRuntime<D> {
             source_gap: None,
             changed: watch::channel(0).0,
             sessions: HashMap::new(),
+            wait_demands: Vec::new(),
             actions: HashMap::new(),
             pending_action: None,
             queued_action: None,
@@ -2646,28 +3185,46 @@ pub fn serve<D: DriverV1>(endpoint: &str, driver: D) -> io::Result<()> {
         })
 }
 
+#[cfg(test)]
+mod instance_tests;
+
 #[cfg(all(test, windows, feature = "windows-pipe"))]
 mod tests {
     use super::*;
-    use driver_dnf::{
-        Action, DnfAdapter, DnfDriver, PanelKind, PanelSlot,
-        ActionCapability, ActionEvidence, ActionOutcome, ActionPhase, ApiVersion, DriverEvent,
-        DriverInfo, Occupancy, PanelCapability, PanelSnapshot, PanelStatus, Snapshot, UiContent,
-        UiReadCapability,
+    use driver_api::{
+        ActionPhase, DriverEvent, DriverInfo, DriverResult, PanelCapability, PanelSnapshot,
+        PanelStatus, UiContent, UiReadCapability,
     };
     use tokio::net::windows::named_pipe::ClientOptions;
 
     #[derive(Default)]
-    struct Mock(
-        u32,
-        Vec<Value>,
-        Vec<DriverEvent>,
-        bool,
-        Vec<String>,
-        Option<Vec<PanelSnapshot>>,
-    );
+    struct Mock {
+        writes: Vec<Value>,
+        logs: Vec<Value>,
+        events: Vec<DriverEvent>,
+        finish_deferred: bool,
+        completed: Vec<String>,
+        sample: Option<Vec<PanelSnapshot>>,
+        sample_queries: Vec<(String, Vec<String>)>,
+        api12_action: Option<Value>,
+        api12_capability: Option<&'static str>,
+    }
 
-    impl DnfDriver for Mock {
+    fn snapshot() -> Value {
+        json!({
+            "scene":"", "character":null, "position":null, "currentAction":null,
+            "windows":[], "modal":null, "details":null
+        })
+    }
+
+    fn fields(value: Value) -> serde_json::Map<String, Value> {
+        let Value::Object(fields) = value else {
+            panic!("Expected a fixture object")
+        };
+        fields
+    }
+
+    impl DriverV1 for Mock {
         fn ui_read_capabilities(&self) -> &'static [UiReadCapability] {
             &[UiReadCapability {
                 role: "tab",
@@ -2683,10 +3240,10 @@ mod tests {
             }]
         }
         fn action_completed(&mut self, id: &str, _: &ActionOutcome) {
-            self.4.push(id.into());
+            self.completed.push(id.into());
         }
         fn operation_log(&mut self, record: &Value) {
-            self.1.push(record.clone());
+            self.logs.push(record.clone());
         }
         fn event_kinds(&self) -> &'static [&'static str] {
             &["inventory.changed", "scene.changed", "state.changed"]
@@ -2697,19 +3254,41 @@ mod tests {
                 _ => &[],
             }
         }
+        fn event_category<'a>(&self, kind: &'a str) -> Option<&'a str> {
+            let (category, _) = kind.split_once('.')?;
+            matches!(
+                category,
+                "action"
+                    | "events"
+                    | "ui"
+                    | "state"
+                    | "scene"
+                    | "inventory"
+                    | "equipment"
+                    | "skill"
+            )
+            .then_some(category)
+        }
         fn info(&self) -> DriverInfo {
+            let mut capabilities = vec!["ui.read".into(), "panel.read".into()];
+            if let Some(capability) = self.api12_capability {
+                capabilities.push(capability.into());
+            }
             DriverInfo {
                 driver: "test".into(),
                 build: "test".into(),
                 api: ApiVersion { major: 1, minor: 7 },
-                capabilities: vec!["ui.read".into(), "panel.read".into()],
+                capabilities,
                 extensions: vec![],
             }
         }
-        fn state(&mut self) -> Result<Snapshot, DriverError> {
-            Ok(Snapshot::default())
+        fn capability_supported(&self, capability: &str, api: ApiVersion) -> bool {
+            api.minor >= 2 || self.api12_capability != Some(capability)
         }
-        fn tree(&mut self, _: Option<&str>) -> Result<Vec<UiNode>, DriverError> {
+        fn state(&mut self) -> DriverResult<Value> {
+            Ok(snapshot())
+        }
+        fn tree(&mut self, _: Option<&str>) -> DriverResult<Vec<UiNode>> {
             Ok(vec![
                 UiNode {
                     id: "one".into(),
@@ -2731,10 +3310,7 @@ mod tests {
                 },
             ])
         }
-        fn tree_with_control_roles(
-            &mut self,
-            parent: Option<&str>,
-        ) -> Result<Vec<UiNode>, DriverError> {
+        fn tree_with_control_roles(&mut self, parent: Option<&str>) -> DriverResult<Vec<UiNode>> {
             let mut nodes = self.tree(parent)?;
             nodes[0].role = "progress".into();
             Ok(nodes)
@@ -2744,7 +3320,7 @@ mod tests {
             parent: &str,
             offset: u32,
             limit: u32,
-        ) -> Option<Result<Vec<UiContent>, DriverError>> {
+        ) -> Option<DriverResult<Vec<UiContent>>> {
             if parent != "batched" {
                 return None;
             }
@@ -2757,38 +3333,55 @@ mod tests {
                         role: "slot".into(),
                         ..Default::default()
                     },
-                    value: Some(json!({"itemId":item_id,"locked":false})),
-                    panel: Some(PanelKind::Inventory),
-                    ..Default::default()
+                    fields: fields(json!({
+                        "value":{"itemId":item_id,"locked":false},
+                        "panel":"inventory", "checked":null, "range":null, "slot":null
+                    })),
                 })
                 .collect()))
         }
-        fn act(&mut self, _: Action) -> Result<ActionOutcome, DriverError> {
-            self.0 += 1;
+        fn validate_action(&self, action: &Value, api: ApiVersion) -> DriverResult<()> {
+            if let Some(expected) = &self.api12_action {
+                if api.minor < 2 {
+                    return Err(error("INCOMPATIBLE_API", "Fixture action requires API 1.2"));
+                }
+                if action != expected {
+                    return Err(error("INVALID_PARAMS", "Unexpected fixture action payload"));
+                }
+            }
+            Ok(())
+        }
+        fn action_log_target(&self, action: &Value) -> Option<(&'static str, Value)> {
+            let key = action["key"].as_str()?;
+            (action["kind"] == "key").then(|| ("key", json!(key)))
+        }
+        fn action_holds_input(&self, action: &Value) -> bool {
+            matches!(action["kind"].as_str(), Some("move" | "key"))
+        }
+        fn act(&mut self, action: Value) -> DriverResult<ActionOutcome> {
+            self.writes.push(action);
             Ok(ActionOutcome {
                 status: ActionPhase::Dispatched,
-                detail: json!(self.0),
+                detail: json!(self.writes.len()),
             })
         }
-        fn defer_action(&mut self, action: &Action) -> Option<Result<(), DriverError>> {
-            if matches!(action, Action::Key { key } if key == "defer")
-                || matches!(action, Action::Move { duration_ms: 1337, .. })
-            {
-                self.0 += 1;
+        fn defer_action(&mut self, action: &Value) -> Option<DriverResult<()>> {
+            if (action["kind"] == "key" && action["key"] == "defer") || action["kind"] == "move" {
+                self.writes.push(action.clone());
                 Some(Ok(()))
             } else {
                 None
             }
         }
-        fn poll_action(&mut self) -> Option<Result<ActionOutcome, DriverError>> {
-            std::mem::take(&mut self.3).then(|| {
+        fn poll_action(&mut self) -> Option<DriverResult<ActionOutcome>> {
+            std::mem::take(&mut self.finish_deferred).then(|| {
                 Ok(ActionOutcome {
                     status: ActionPhase::Dispatched,
-                    detail: json!(self.0),
+                    detail: json!(self.writes.len()),
                 })
             })
         }
-        fn ui_read(&mut self, node_id: &str) -> Result<UiContent, DriverError> {
+        fn ui_read(&mut self, node_id: &str) -> DriverResult<UiContent> {
             assert!(
                 !node_id.starts_with("batched/"),
                 "A batched node must reuse its sampled content"
@@ -2806,78 +3399,80 @@ mod tests {
                 });
             Ok(UiContent {
                 node,
-                value: (node_id == "two").then(|| json!({"selectedIndex":1,"itemCount":3})),
-                checked: (node_id == "one").then_some(false),
-                ..UiContent::default()
+                fields: fields(json!({
+                    "value": (node_id == "two").then(|| json!({"selectedIndex":1,"itemCount":3})),
+                    "checked": (node_id == "one").then_some(false),
+                    "range":null, "panel":null, "slot":null
+                })),
             })
         }
         fn panels(&self) -> Vec<PanelCapability> {
             vec![PanelCapability {
-                panel: PanelKind::Inventory,
+                panel: "inventory".into(),
                 fields: vec!["itemId".into()],
                 scenes: vec!["town".into(), "dungeon".into()],
             }]
         }
-        fn panel_field_scenes(
-            &self,
-            panel: PanelKind,
-            field: &str,
-        ) -> Option<&'static [&'static str]> {
-            (panel == PanelKind::Inventory && field == "itemId").then_some(&["town"])
+        fn panel_known(&self, panel: &str) -> bool {
+            matches!(panel, "inventory" | "avatar" | "equipment" | "skillbar")
         }
-        fn panel_read(&mut self, panel: PanelKind) -> Result<PanelSnapshot, DriverError> {
-            if panel == PanelKind::Avatar {
+        fn panel_field_known(&self, _: &str, field: &str) -> bool {
+            matches!(
+                field,
+                "slot" | "occupancy" | "itemId" | "count" | "locked" | "skillId"
+            )
+        }
+        fn panel_field_scenes(&self, panel: &str, field: &str) -> Option<&'static [&'static str]> {
+            (panel == "inventory" && field == "itemId").then_some(&["town"])
+        }
+        fn panel_read(&mut self, panel: &str) -> DriverResult<PanelSnapshot> {
+            if panel == "avatar" {
                 return Err(error("unsupported", "Fixture avatar is unavailable"));
             }
-            self.2.push(DriverEvent {
+            self.events.push(DriverEvent {
                 kind: "inventory.changed".into(),
                 data: json!({"slot":"one","state":{"loaded":true,"extra":1}}),
             });
             Ok(PanelSnapshot {
-                panel,
+                panel: panel.into(),
                 character: Some("character".into()),
                 status: PanelStatus::Loaded,
                 source: Some("mock".into()),
                 containers: Default::default(),
                 slots: vec![
-                    PanelSlot {
-                        slot: "one".into(),
-                        occupancy: Occupancy::Occupied,
-                        item_id: Some(123),
-                        count: Some(2),
-                        locked: Some(false),
-                        ..PanelSlot::default()
-                    },
-                    PanelSlot {
-                        slot: "two".into(),
-                        occupancy: Occupancy::Empty,
-                        ..PanelSlot::default()
-                    },
+                    fields(json!({
+                        "slot":"one", "occupancy":"occupied", "itemId":123, "count":2, "locked":false
+                    })),
+                    fields(json!({
+                        "slot":"two", "occupancy":"empty", "itemId":null, "count":null, "locked":null
+                    })),
                 ],
             })
         }
         fn panel_sample(
             &mut self,
-            _: &[(PanelKind, Vec<String>)],
-        ) -> Result<Vec<PanelSnapshot>, DriverError> {
-            self.5
+            queries: &[(String, Vec<String>)],
+        ) -> DriverResult<Vec<PanelSnapshot>> {
+            self.sample_queries.extend_from_slice(queries);
+            self.sample
                 .take()
                 .ok_or_else(|| error("unsupported", "Same-frame sample unavailable"))
         }
         fn poll(&mut self) -> Vec<DriverEvent> {
-            std::mem::take(&mut self.2)
+            std::mem::take(&mut self.events)
         }
     }
 
-    fn runtime() -> Runtime<DnfAdapter<Mock>> {
+    fn runtime() -> Runtime<Mock> {
         Runtime {
             backend: None,
-            driver: DnfAdapter(Mock::default()),
+            driver: Mock::default(),
             instance: "instance".into(),
             events: VecDeque::new(),
             source_gap: None,
             changed: watch::channel(0).0,
             sessions: HashMap::new(),
+            wait_demands: Vec::new(),
             actions: HashMap::new(),
             pending_action: None,
             queued_action: None,
@@ -2919,18 +3514,18 @@ mod tests {
         assert_eq!(first["cursor"], 1);
         assert_eq!(runtime.begin_action(&id, &request).ready().unwrap(), first);
         runtime.poll_action();
-        assert_eq!(runtime.driver.0.0, 0);
+        assert_eq!(runtime.driver.writes.len(), 0);
         assert_eq!(runtime.events.len(), 1);
         runtime.arm_queued_action(&action_id);
         runtime.poll_action();
-        assert_eq!(runtime.driver.0.0, 1);
+        assert_eq!(runtime.driver.writes.len(), 1);
         assert_eq!(runtime.events[1].1.kind, "action.started");
-        runtime.driver.0.3 = true;
+        runtime.driver.finish_deferred = true;
         runtime.poll_action();
         let finished = runtime.begin_action(&id, &request).ready().unwrap();
         assert_eq!(finished["status"], "dispatched");
         assert_eq!(finished["actionId"], action_id);
-        assert_eq!(runtime.driver.0.0, 1);
+        assert_eq!(runtime.driver.writes.len(), 1);
         assert_eq!(runtime.events[2].1.kind, "action.dispatched");
         request.params["waitFor"] = json!("other");
         assert_eq!(
@@ -2963,16 +3558,24 @@ mod tests {
         );
         let panel_id = panel["actionId"].as_str().unwrap();
         assert!(matches!(
-            runtime.action(&panel, &owner, true),
+            runtime.action(&panel, &owner, AGENT_API_VERSION),
             ActionResponse::Pending { .. }
         ));
+        for key in ["step", "action", "args", "contractVersion"] {
+            let mut invalid = request(json!({"kind":"stop_action","targetActionId":panel_id}), None);
+            invalid["action"][key] = json!("legacy");
+            assert_eq!(
+                runtime.action(&invalid, &owner, AGENT_API_VERSION).ready().unwrap_err().code,
+                "INVALID_PARAMS"
+            );
+        }
         let stop = request(
             json!({"kind":"stop_action","targetActionId":panel_id}),
             None,
         );
         assert_eq!(
             runtime
-                .action(&stop, &other, true)
+                .action(&stop, &other, AGENT_API_VERSION)
                 .ready()
                 .unwrap_err()
                 .code,
@@ -2983,20 +3586,33 @@ mod tests {
             Some(panel_id),
         );
         let replacement_id = replacement["actionId"].as_str().unwrap();
+        runtime.driver.api12_action = Some(panel["action"].clone());
+        assert_eq!(
+            runtime
+                .action(&replacement, &owner, AGENT_API_VERSION)
+                .ready()
+                .unwrap_err()
+                .code,
+            "INVALID_PARAMS"
+        );
+        assert_eq!(runtime.queued_action.as_ref().unwrap().pending.id, panel_id);
+        assert!(!runtime.actions.contains_key(replacement_id));
+        assert!(runtime.driver.writes.is_empty());
+        runtime.driver.api12_action = None;
         assert!(matches!(
-            runtime.action(&replacement, &owner, true),
+            runtime.action(&replacement, &owner, AGENT_API_VERSION),
             ActionResponse::Pending { .. }
         ));
-        let cancelled = runtime.action(&panel, &owner, true).ready().unwrap();
+        let cancelled = runtime.action(&panel, &owner, AGENT_API_VERSION).ready().unwrap();
         assert_eq!(cancelled["detail"]["notExecuted"], true);
         assert_eq!(cancelled["detail"]["code"], "ACTION_CANCELLED");
         runtime.arm_queued_action(panel_id);
         runtime.poll_action();
-        assert_eq!(runtime.driver.0.0, 0);
+        assert_eq!(runtime.driver.writes.len(), 0);
         runtime.arm_queued_action(replacement_id);
         runtime.poll_action();
-        assert_eq!(runtime.driver.0.0, 1);
-        assert_eq!(runtime.driver.0.4, vec![replacement_id]);
+        assert_eq!(runtime.driver.writes.len(), 1);
+        assert_eq!(runtime.driver.completed, vec![replacement_id]);
     }
 
     #[test]
@@ -3008,7 +3624,7 @@ mod tests {
         let original = json!({"actionId":original_id,"waitFor":"accepted",
             "action":{"kind":"move","direction":"right","durationMs":1337}});
         assert!(matches!(
-            runtime.action(&original, &owner, true),
+            runtime.action(&original, &owner, AGENT_API_VERSION),
             ActionResponse::Pending { .. }
         ));
         runtime.arm_queued_action(&original_id);
@@ -3017,17 +3633,17 @@ mod tests {
         let next = json!({"actionId":next_id,"waitFor":"accepted","supersedesActionId":original_id,
             "action":{"kind":"set_panel_open","panel":"inventory","open":true}});
         assert!(matches!(
-            runtime.action(&next, &owner, true),
+            runtime.action(&next, &owner, AGENT_API_VERSION),
             ActionResponse::Pending { .. }
         ));
         runtime.arm_queued_action(&next_id);
         runtime.poll_action();
-        assert_eq!(runtime.driver.0.0, 1);
-        runtime.driver.0.3 = true;
+        assert_eq!(runtime.driver.writes.len(), 1);
+        runtime.driver.finish_deferred = true;
         runtime.poll_action();
-        let result = runtime.action(&next, &owner, true).ready().unwrap();
+        let result = runtime.action(&next, &owner, AGENT_API_VERSION).ready().unwrap();
         assert_eq!(result["detail"]["code"], "PREDECESSOR_UNCONFIRMED");
-        assert_eq!(runtime.driver.0.0, 1);
+        assert_eq!(runtime.driver.writes.len(), 1);
     }
 
     #[test]
@@ -3051,6 +3667,8 @@ mod tests {
             json!({"kind":"return_to_character_selection","expectedCharacter":"Driver QA"}),
         ] {
             let mut runtime = runtime();
+            // The runtime passes opaque action bodies and the negotiated API to this driver.
+            runtime.driver.api12_action = Some(body.clone());
             let action = Request {
                 request_id: "press".into(),
                 method: "act".into(),
@@ -3069,13 +3687,30 @@ mod tests {
                         &watch::channel(false).0,
                     )
                     .unwrap();
-                let reply = runtime.request(&binding.unwrap().0, &action);
+                let (session, _) = binding.unwrap();
+                if minor == 2 {
+                    let mut invalid = Request {
+                        request_id: "invalid".into(),
+                        method: action.method.clone(),
+                        params: action.params.clone(),
+                    };
+                    invalid.params["action"]["unexpected"] = json!(true);
+                    assert_eq!(
+                        runtime.request(&session, &invalid).unwrap_err().code,
+                        "INVALID_PARAMS"
+                    );
+                    assert!(runtime.actions.is_empty());
+                    assert!(runtime.driver.writes.is_empty());
+                }
+                let reply = runtime.request(&session, &action);
                 if minor < 2 {
                     assert_eq!(reply.unwrap_err().code, "INCOMPATIBLE_API");
-                    assert_eq!(runtime.driver.0.0, 0);
+                    assert_eq!(runtime.driver.writes.len(), 0);
+                    assert!(runtime.actions.is_empty());
                 } else {
                     assert_eq!(reply.unwrap()["status"], "dispatched");
-                    assert_eq!(runtime.driver.0.0, 1);
+                    assert_eq!(runtime.driver.writes.len(), 1);
+                    assert_eq!(runtime.driver.writes[0], body);
                 }
             }
         }
@@ -3125,7 +3760,7 @@ mod tests {
                 ),
             )
             .unwrap_err();
-        let logs = &runtime.driver.0.1;
+        let logs = &runtime.driver.logs;
         let stages: Vec<_> = logs
             .iter()
             .map(|record| record["stage"].as_str().unwrap())
@@ -3141,10 +3776,11 @@ mod tests {
         assert_eq!(logs[4]["replayed"], true);
         assert_eq!(logs[6]["actionId"], action_id);
         assert_eq!(logs[6]["kind"], "key");
+        assert_eq!(logs[6]["target"], "X");
         assert_eq!(logs[6]["sessionId"], session);
         assert_eq!(logs[9]["error"]["code"], "unsupported");
         assert!(!json!(logs).to_string().contains("redacted"));
-        assert_eq!(runtime.driver.0.0, 1);
+        assert_eq!(runtime.driver.writes.len(), 1);
         assert_eq!(
             runtime
                 .request(
@@ -3166,14 +3802,14 @@ mod tests {
                 &request("quiet", "action.status", json!({"actionId":action_id})),
             )
             .unwrap();
-        assert_eq!(runtime.driver.0.1.len(), 10);
+        assert_eq!(runtime.driver.logs.len(), 10);
         let written: Vec<Value> = fs::read_to_string(&path)
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         fs::remove_file(path).unwrap();
-        assert_eq!(written, runtime.driver.0.1);
+        assert_eq!(written, runtime.driver.logs);
     }
 
     #[test]
@@ -3219,7 +3855,7 @@ mod tests {
             runtime.request(&session, &status).unwrap_err().code,
             "ACTION_EXPIRED"
         );
-        assert_eq!(runtime.driver.0.0, 1);
+        assert_eq!(runtime.driver.writes.len(), 1);
     }
 
     #[test]
@@ -3915,6 +4551,19 @@ mod tests {
     }
 
     #[test]
+    fn legacy_poll_still_delivers_events_without_demand() {
+        let mut runtime = runtime();
+        runtime.driver.events.push(DriverEvent {
+            kind: "legacy.changed".into(),
+            data: json!({"count":1}),
+        });
+        runtime.poll_driver();
+        assert_eq!(runtime.events.len(), 1);
+        assert_eq!(runtime.events[0].1.kind, "legacy.changed");
+        assert_eq!(runtime.events[0].1.data, json!({"count":1}));
+    }
+
+    #[test]
     fn recent_event_reads_limit_matching_events_and_preserve_order() {
         let mut runtime = runtime();
         let mut binding = None;
@@ -4061,17 +4710,21 @@ mod tests {
             {"panel":"inventory","slots":["two"],"fields":[]},
             {"panel":"equipment","slots":["one"],"fields":["itemId"]}
         ]});
-        let mut snapshots: Vec<_> = [
-            PanelKind::Skillbar,
-            PanelKind::Inventory,
-            PanelKind::Equipment,
-        ]
-        .map(|panel| runtime.driver.0.panel_read(panel).unwrap())
-        .into();
-        snapshots[0].slots[0].skill_id = Some(258);
-        runtime.driver.0.5 = Some(snapshots.clone());
+        let mut snapshots: Vec<_> = ["skillbar", "inventory", "equipment"]
+            .map(|panel| runtime.driver.panel_read(panel).unwrap())
+            .into();
+        snapshots[0].slots[0].insert("skillId".into(), json!(258));
+        runtime.driver.sample = Some(snapshots.clone());
         let result = runtime.read_panels(&params).unwrap();
         assert_eq!(result["sameFrame"], true);
+        assert_eq!(
+            runtime.driver.sample_queries,
+            [
+                ("skillbar".to_owned(), vec!["one".to_owned()]),
+                ("inventory".to_owned(), vec!["two".to_owned()]),
+                ("equipment".to_owned(), vec!["one".to_owned()]),
+            ]
+        );
         assert_eq!(
             result["panels"][0]["snapshot"]["slots"],
             json!([{"slot":"one","occupancy":"occupied","skillId":258}])
@@ -4082,20 +4735,20 @@ mod tests {
         );
         assert_eq!(result["panels"][2]["snapshot"]["cursor"], result["cursor"]);
 
-        runtime.driver.0.5 = Some(snapshots[..2].to_vec());
+        runtime.driver.sample = Some(snapshots[..2].to_vec());
         assert_eq!(
             runtime.read_panels(&params).unwrap_err().code,
             "INVALID_PANEL_SAMPLE"
         );
         snapshots.swap(0, 1);
-        runtime.driver.0.5 = Some(snapshots.clone());
+        runtime.driver.sample = Some(snapshots.clone());
         assert_eq!(
             runtime.read_panels(&params).unwrap_err().code,
             "INVALID_PANEL_SAMPLE"
         );
         snapshots.swap(0, 1);
         snapshots[1].character = Some("other".into());
-        runtime.driver.0.5 = Some(snapshots.clone());
+        runtime.driver.sample = Some(snapshots.clone());
         assert_eq!(
             runtime.read_panels(&params).unwrap_err().code,
             "INVALID_PANEL_SAMPLE"
@@ -4103,7 +4756,7 @@ mod tests {
         snapshots[1].character = Some("character".into());
         snapshots[1].status = PanelStatus::NotLoaded;
         snapshots[1].slots.clear();
-        runtime.driver.0.5 = Some(snapshots);
+        runtime.driver.sample = Some(snapshots);
         let partial = runtime.read_panels(&params).unwrap();
         assert_eq!(partial["sameFrame"], false);
         assert_eq!(partial["panels"][1]["snapshot"]["status"], "not_loaded");
@@ -4124,7 +4777,7 @@ mod tests {
             "INVALID_PARAMS"
         );
         assert!(runtime.events.is_empty());
-        assert!(runtime.driver.0.2.is_empty());
+        assert!(runtime.driver.events.is_empty());
         let result = runtime.read_panels(&request).unwrap();
         assert_eq!(result["cursor"], 0);
         assert_eq!(result["panels"][0]["snapshot"]["cursor"], 0);
@@ -4393,7 +5046,7 @@ mod tests {
         assert!(runtime.next_push(&id, &mut after).unwrap().is_none());
         assert_eq!(runtime.subscribe(&id, &mut after, &request).unwrap_err().code, "event_source_gap");
         assert_eq!(runtime.read_state().unwrap_err().code, "event_source_gap");
-        assert_eq!(runtime.next(0, &Subscription::default()).err().unwrap().code, "event_source_gap");
+        assert_eq!(runtime.next(0, &Subscription::default(), AGENT_API_VERSION).err().unwrap().code, "event_source_gap");
         request.method = "extension".into();
         request.params = json!({"name":"test","args":{}});
         assert_eq!(runtime.operation(&id, &request).unwrap_err().code, "event_source_gap");
@@ -4525,7 +5178,7 @@ mod tests {
         use tokio::net::windows::named_pipe::NamedPipeClient;
 
         async fn connect(
-            state: &Arc<Mutex<Runtime<DnfAdapter<Mock>>>>,
+            state: &Arc<Mutex<Runtime<Mock>>>,
             endpoint: &str,
         ) -> (
             BufReader<NamedPipeClient>,
@@ -4609,7 +5262,7 @@ mod tests {
         {
             let mut runtime = state.lock().await;
             runtime.poll_action();
-            assert_eq!(runtime.driver.0.0, 2);
+            assert_eq!(runtime.driver.writes.len(), 2);
             runtime.publish("inventory.changed", json!({"slot":"one"}));
             runtime.publish("scene.changed", json!({"scene":"town"}));
         }
@@ -4641,7 +5294,7 @@ mod tests {
         assert_eq!(read(&mut recovered).await["result"]["status"], "accepted");
         {
             let mut runtime = state.lock().await;
-            runtime.driver.0.3 = true;
+            runtime.driver.finish_deferred = true;
             runtime.poll_action();
         }
         let completed = read(&mut recovered).await;
@@ -4650,7 +5303,7 @@ mod tests {
         write(&mut recovered, "again", "act", action).await;
         assert_eq!(read(&mut recovered).await["result"], completed["result"]);
         let runtime = state.lock().await;
-        assert_eq!(runtime.driver.0.0, 2);
+        assert_eq!(runtime.driver.writes.len(), 2);
         assert_eq!(
             runtime
                 .events
@@ -4674,7 +5327,7 @@ mod tests {
         );
         assert_eq!(
             state
-                .next(1, &Subscription::default())
+                .next(1, &Subscription::default(), ApiVersion::V1)
                 .unwrap()
                 .unwrap()
                 .event_seq,
@@ -4699,11 +5352,11 @@ mod tests {
         let id = format!("{}:{}", unix_millis(), Uuid::new_v4());
         let params = json!({"actionId":id,"action":{"kind":"key","key":"a"}});
         assert_eq!(
-            state.action(&params, &Value::Null, false).ready().unwrap()["detail"],
+            state.action(&params, &Value::Null, ApiVersion::V1).ready().unwrap()["detail"],
             1
         );
         assert_eq!(
-            state.action(&params, &Value::Null, false).ready().unwrap()["detail"],
+            state.action(&params, &Value::Null, ApiVersion::V1).ready().unwrap()["detail"],
             1
         );
         assert_eq!(
@@ -4711,7 +5364,7 @@ mod tests {
                 .action(
                     &json!({"actionId":id,"action":{"kind":"key","key":"b"}}),
                     &Value::Null,
-                    false
+                    ApiVersion::V1
                 )
                 .ready()
                 .unwrap_err()
@@ -4734,25 +5387,27 @@ mod tests {
                 .action(
                     &json!({"actionId":expired_id,"action":{"kind":"key","key":"a"}}),
                     &Value::Null,
-                    false
+                    ApiVersion::V1
                 )
                 .ready()
                 .unwrap_err()
                 .code,
             "ACTION_EXPIRED"
         );
-        assert_eq!(state.driver.0.0, 1);
+        assert_eq!(state.driver.writes.len(), 1);
     }
 
     #[test]
     fn inventory_shortcut_capability_requires_agent_api_12() {
-        let capability = "panel.read.inventoryShortcuts".to_string();
+        let capability = "panel.read.inventoryShortcuts";
+        let mut runtime = runtime();
+        runtime.driver.api12_capability = Some(capability);
         for minor in [0, 1, 2] {
-            let mut capabilities = vec![capability.clone()];
-            let api = ApiVersion { major: 1, minor };
-            agent_capabilities(&mut capabilities, api);
-            capabilities.retain(|capability| DnfAdapter(Mock::default()).capability_supported(capability, api));
-            assert_eq!(capabilities.contains(&capability), minor == 2);
+            let info = runtime.session_info(ApiVersion { major: 1, minor });
+            assert_eq!(
+                info.capabilities.iter().any(|name| name == capability),
+                minor == 2
+            );
         }
     }
 
@@ -4866,7 +5521,7 @@ mod tests {
             .unwrap();
         assert_eq!(recovered["sessionId"], resume.params["sessionId"]);
         assert_eq!(recovered["cursor"], 1025);
-        assert_eq!(recovered["snapshot"], json!(Snapshot::default()));
+        assert_eq!(recovered["snapshot"], snapshot());
         let id = resumed.unwrap().0;
         let get_state = Request {
             request_id: "state".into(),
@@ -5040,7 +5695,7 @@ mod tests {
         assert_eq!(read(&mut client).await["eventSeq"], 2);
         send(client.get_mut(), action).await.unwrap();
         assert_eq!(read(&mut client).await, result);
-        assert_eq!(state.lock().await.driver.0.0, 1);
+        assert_eq!(state.lock().await.driver.writes.len(), 1);
         drop(client);
         let _ = serving.await.unwrap();
     }
@@ -5049,7 +5704,7 @@ mod tests {
     async fn resume_revokes_old_waits_and_recovers_unread_action_receipt() {
         use tokio::net::windows::named_pipe::NamedPipeClient;
         async fn connect(
-            state: &Arc<Mutex<Runtime<DnfAdapter<Mock>>>>,
+            state: &Arc<Mutex<Runtime<Mock>>>,
             endpoint: &str,
         ) -> (
             BufReader<NamedPipeClient>,
@@ -5172,15 +5827,15 @@ mod tests {
         send(fresh.get_mut(), conflict).await.unwrap();
         assert_eq!(read(&mut fresh).await["error"]["code"], "ACTION_CONFLICT");
         let state = state.lock().await;
-        assert_eq!(state.driver.0.0, 1);
-        assert_eq!(state.driver.0.4, [id]);
+        assert_eq!(state.driver.writes.len(), 1);
+        assert_eq!(state.driver.completed, [id]);
     }
 
     #[tokio::test]
     async fn named_pipe_subscriptions_are_isolated_and_resume_replays_matches() {
         use tokio::net::windows::named_pipe::NamedPipeClient;
         async fn connect(
-            state: &Arc<Mutex<Runtime<DnfAdapter<Mock>>>>,
+            state: &Arc<Mutex<Runtime<Mock>>>,
             endpoint: &str,
         ) -> (
             BufReader<NamedPipeClient>,

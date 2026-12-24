@@ -1,39 +1,16 @@
-use super::{Binding, ClientLog, Panel, binding, context, read, window_thread};
-use driver_dnf::{
-    DriverError, DriverResult,
-    training_hp::{self, Menu},
-};
+use super::read;
+use dnf_native::training_hp::{self, Menu};
+use driver_api::DriverResult;
 use serde_json::Value;
-pub(crate) const NAME: &str = "s9a5.training_hp";
-
-pub(crate) fn request(
-    log: &mut ClientLog,
-    roster: Option<Binding>,
-    selection: Option<training_hp::Selection>,
-) -> DriverResult<Value> {
-    let stale = || DriverError::new("wrong_scene", "The training panel is not active");
-    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
-    window_thread::call(move || {
-        let base = binding().ok_or_else(stale)?;
-        let panel = Panel::active(roster, visit).map_err(|_| stale())?;
-        let sample = || {
-            let now = Panel::active(roster, visit).ok()?;
-            if now.actor != panel.actor || now.popup != panel.popup {
-                return None;
-            }
-            menu(base, now.popup)
-        };
-        apply(base, selection, sample)
-    })
-}
 
 // The native selector updates the list and current index without dispatching
 // selection changed. Publish event 24 once to this panel's verified listener.
-fn apply(
+pub(crate) fn apply(
     base: usize,
     selection: Option<training_hp::Selection>,
-    sample: impl Fn() -> Option<Menu>,
+    current: impl Fn() -> Option<usize>,
 ) -> DriverResult<Value> {
+    let sample = || menu(base, current()?);
     training_hp::request(
         selection,
         sample,

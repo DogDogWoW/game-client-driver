@@ -1,9 +1,9 @@
 {
   "steps": [
     {"method":"panels.read","params":{"sameFrame":true,"panels":[{"panel":"inventory","slots":["1"]},{"panel":"equipment","slots":["weapon"]}]},"assert":[{"path":"/sameFrame","equals":false},{"path":"/panels/0/panel","equals":"inventory"},{"path":"/panels/0/snapshot/status","equals":"not_loaded"},{"path":"/panels/1/snapshot/status","equals":"not_loaded"}]},
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"panels.read","params":{"sameFrame":true,"panels":[{"panel":"inventory","slots":["1"],"fields":["itemId"]},{"panel":"equipment","slots":["weapon"],"fields":["itemId"]}]},"capture":{"swapCursor":"/cursor"},"assert":[{"path":"/sameFrame","equals":true},{"path":"/panels/0/snapshot/slots/0/itemId","equals":100004},{"path":"/panels/1/snapshot/slots/0/itemId","equals":100001}]},
-    {"method":"extension","params":{"name":"mock.equip","args":{"inventorySlot":"1","equipmentSlot":"weapon"}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"biz","params":["act","fixture.equip",{"inventorySlot":"1","equipmentSlot":"weapon"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":true}]},
     {"method":"wait","params":{"cursor":{"$ref":"swapCursor"},"kinds":["equipment.equipped"],"data":{"slot":"weapon","after":{"itemId":100004}},"timeoutMs":3000},"assert":[{"path":"/event/data/character","equals":"Driver QA"}]},
     {"include":"common-equipment-swap-confirmation.json"}
   ]

@@ -1,41 +1,18 @@
-use super::{Binding, ClientLog, Panel, binding, context, read, window_thread};
-use driver_dnf::{
-    DriverError, DriverResult,
-    training_critical::{self, Checkbox},
-};
+use super::read;
+use dnf_native::training_critical::{self, Checkbox};
+use driver_api::DriverResult;
 use serde_json::Value;
-pub(crate) const NAME: &str = "s9a5.training_critical";
-
-pub(crate) fn request(
-    log: &mut ClientLog,
-    roster: Option<Binding>,
-    selection: Option<bool>,
-) -> DriverResult<Value> {
-    let stale = || DriverError::new("wrong_scene", "The training panel is not active");
-    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
-    window_thread::call(move || {
-        let base = binding().ok_or_else(stale)?;
-        let panel = Panel::active(roster, visit).map_err(|_| stale())?;
-        let sample = || {
-            let now = Panel::active(roster, visit).ok()?;
-            if now.actor != panel.actor || now.popup != panel.popup {
-                return None;
-            }
-            checkbox(base, now.popup)
-        };
-        apply(base, selection, sample)
-    })
-}
 
 // Use the same silent setter as the summon panel, then publish the native
 // checkbox event once to its verified listener. Never set combat attributes.
-fn apply(
+pub(crate) fn apply(
     base: usize,
-    wanted: Option<bool>,
-    sample: impl Fn() -> Option<Checkbox>,
+    selection: Option<bool>,
+    current: impl Fn() -> Option<usize>,
 ) -> DriverResult<Value> {
+    let sample = || checkbox(base, current()?);
     training_critical::request(
-        wanted,
+        selection,
         sample,
         |control, checked| unsafe {
             let set: unsafe extern "system" fn(usize, bool) = std::mem::transmute(base + 0x601a620);

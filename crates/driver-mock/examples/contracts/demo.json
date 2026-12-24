@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "demo",
+      "type": "query",
+      "id": "demo.level",
+      "contractVersion": "1.0",
+      "description": "独立读取示例计数器的等级、设置次数和虚拟资源占用状态。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {
+        "type":"object","required":["value","scope","complete"],
+        "properties":{
+          "value":{"type":"object","required":["level","writes","holding"],"properties":{
+            "level":{"type":"integer","minimum":0,"maximum":100},
+            "writes":{"type":"integer","minimum":0},
+            "holding":{"type":"boolean"}
+          }},
+          "scope":{"type":"object","required":["scene","counter"],"properties":{
+            "scene":{"type":"string","const":"demo"},
+            "counter":{"type":"string","minLength":1}
+          }},
+          "complete":{"type":"boolean"}
+        }
+      }
+    },
+    {
+      "module": "demo",
+      "type": "action",
+      "id": "demo.set",
+      "contractVersion": "1.0",
+      "description": "核对计数器身份和原等级，设置目标等级。由独立读回确认效果。",
+      "params": {
+        "type":"object","additionalProperties":false,"required":["counter","expectedLevel","level"],
+        "properties":{
+          "counter":{"type":"string","minLength":1},
+          "expectedLevel":{"type":"integer","minimum":0,"maximum":100},
+          "level":{"type":"integer","minimum":0,"maximum":100}
+        }
+      },
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"}}},
+      "reads": ["demo.level"],
+      "requires": [{"type":"query","id":"demo.level","contractVersion":"1.0"}],
+      "effect": {
+        "query":"demo.level","contractVersion":"1.0","args":{},"scope":{"scene":"demo"},
+        "identity":{"counter":"/scope/counter"},
+        "expected":{"expectedLevel":"/value/level"},
+        "target":{"level":"/value/level"}
+      },
+      "options": {"waitFor":["accepted","effect"]}
+    },
+    {
+      "module": "demo",
+      "type": "action",
+      "id": "demo.hold",
+      "contractVersion": "1.0",
+      "description": "模拟占用虚拟资源 30 秒，可按原操作提前停止。仅原单终态和独立读取可确认释放。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"}}},
+      "reads": ["demo.level"],
+      "requires": [{"type":"query","id":"demo.level","contractVersion":"1.0"}],
+      "options": {"waitFor":["accepted"]}
+    }
+  ]
+}

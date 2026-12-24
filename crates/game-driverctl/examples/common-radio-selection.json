@@ -3,7 +3,7 @@
   "steps": [
     {"method":"ui.find","params":{"role":"button","name":{"$ref":"selectedRadio"},"visible":true,"selected":true},"capture":{"oldRadio":"/0/id"}},
     {"method":"ui.find","params":{"role":"button","name":{"$ref":"nextRadio"},"visible":true,"selected":false},"capture":{"newRadio":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"click","node":{"$ref":"newRadio"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/selectionObserved","equals":true}]},
+    {"method":"biz","params":["act","ui.click",{"node":{"$ref":"newRadio"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"dispatched"},{"path":"/receipt/detail/selectionObserved","equals":true}]},
     {"method":"ui.read.batch","params":{"nodes":[{"nodeId":{"$ref":"oldRadio"},"paths":["/checked"]},{"nodeId":{"$ref":"newRadio"},"paths":["/checked"]}]},"assert":[{"path":"/nodes/0/content/values/~1checked","equals":false},{"path":"/nodes/1/content/values/~1checked","equals":true}]}
   ]
 }

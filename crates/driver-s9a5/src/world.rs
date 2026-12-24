@@ -1,6 +1,6 @@
 use crate::native::{image, pointer, read};
 use crate::roster::Binding;
-use driver_dnf::{Direction, Position};
+use dnf_native::{Direction, Position};
 
 const TOWN_ACTOR: usize = 0xCED_8998;
 const TOWN_ACTOR_TABLE: usize = 0x930_C310;
@@ -17,6 +17,7 @@ const DUNGEON_COORDINATES: usize = 0x933_28B8;
 const MAIN_GAME_TABLE: usize = 0x9AF_06B0;
 
 pub(crate) struct WorldSample {
+    pub(crate) actor: Option<(usize, usize)>,
     pub(crate) position: Option<Position>,
     pub(crate) cell: Option<DungeonCell>,
     pub(crate) combat_action_state: Option<u32>,
@@ -66,14 +67,18 @@ pub(crate) fn sample(binding: Binding, scene: &'static str) -> Option<WorldSampl
             return Ok(None);
         }
         let Some(base) = image() else { return Ok(None) };
-        let actor = if scene == "town" {
-            town_actor(base)
+        let identity = if scene == "town" {
+            local_actor(base, TOWN_ACTOR, TOWN_ACTOR_TABLE)
         } else {
-            dungeon_actor(base).map(|(actor, _)| actor)
+            dungeon_actor(base)
         };
+        let actor = identity.map(|pair| pair.0);
         let position = actor.and_then(|actor| object_position(base, actor));
         let sample = WorldSample {
-            gate_notice: position.as_ref().filter(|_| scene == "town")
+            actor: identity,
+            gate_notice: position
+                .as_ref()
+                .filter(|_| scene == "town")
                 .and_then(|pos| crate::gate_notice::sample(base, pos))
                 .filter(|_| binding.scene() == Some("town")),
             position,

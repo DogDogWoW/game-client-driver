@@ -4,7 +4,7 @@
     {"method":"state.read","params":{"paths":["/character"]},"capture":{"beforeSkill":"/cursor","skillCharacter":"/values/~1character"}},
     {"method":"ui.find","params":{"role":"skillbar"},"capture":{"castSkillbar":"/0/id"}},
     {"method":"ui.find","params":{"role":"skill_slot","parent":{"$ref":"castSkillbar"},"entries":{"offset":0,"limit":16},"match":{"value":{"skillId":{"$ref":"expectedSkill"},"hasBinding":true,"cooldownReady":true}},"paths":["/value/skillId","/slot"]},"capture":{"castSkillId":"/0/values/~1value~1skillId","castSkillSlot":"/0/values/~1slot"}},
-    {"method":"act","params":{"action":{"kind":"cast_skill","skillId":{"$ref":"castSkillId"}}},"capture":{"castFromBarId":"/actionId"},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/skillId","equals":{"$ref":"castSkillId"}}]},
+    {"method":"biz","params":["act","combat.cast_skill",{"skillId":{"$ref":"castSkillId"}},"--contract-version","1.0"],"capture":{"castFromBarId":"/receipt/actionId"},"assert":[{"path":"/phase","equals":"observed"},{"path":"/receipt/detail/skillId","equals":{"$ref":"castSkillId"}}]},
     {"method":"wait","params":{"kinds":["skill.cast"],"data":{"character":{"$ref":"skillCharacter"},"skillId":{"$ref":"castSkillId"},"slot":{"$ref":"castSkillSlot"},"actionId":{"$ref":"castFromBarId"}},"cursor":{"$ref":"beforeSkill"},"timeoutMs":10000}}
   ]
 }

@@ -1,14 +1,14 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-panel-reads.json"},
     {"include":"common-press-binding.json"},
     {"include":"common-press-key.json"},
-    {"method":"extension","params":{"name":"mock.open_edit","args":{}}},
+    {"method":"biz","params":["act","fixture.open_edit",{},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-edit-text.json"},
-    {"method":"extension","params":{"name":"mock.open_combo","args":{}}},
+    {"method":"biz","params":["act","fixture.open_combo",{},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-select-entry.json"},
-    {"method":"extension","params":{"name":"mock.open_settings","args":{}}},
+    {"method":"biz","params":["act","fixture.open_settings",{},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-set-controls.json"},
     {"include":"common-cast-by-id.json"},
     {"method":"close","assert":[{"path":"/status","equals":"observed"}]}

@@ -10,7 +10,13 @@ crate-type = ["cdylib"]
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
 automation-runtime.workspace = true
-driver-dnf.workspace = true
+driver-api.workspace = true
+driver-dnf-core.workspace = true
+dnf-views.workspace = true
+dnf-actor-sample.workspace = true
+dnf-input.workspace = true
+dnf-skill.workspace = true
+dnf-native.workspace = true
 quiet-audio = { path = "../quiet-audio" }
 quiet-launch = { path = "../quiet-launch" }
 serde = { workspace = true, features = ["derive"] }

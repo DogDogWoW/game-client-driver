@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "fixture",
+      "type": "query",
+      "id": "fixture.identity",
+      "contractVersion": "1.0",
+      "description": "读取当前模拟实例的标识、构建和背包布局。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["identity","driver","build","instance","layout"],"properties":{"identity":{"type":"string","minLength":1},"driver":{"type":"string","minLength":1},"build":{"type":"string","minLength":1},"instance":{"type":"string","minLength":1},"layout":{"type":"string","minLength":1}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.select_character",
+      "contractVersion": "1.0",
+      "description": "装入指定姓名的角色样本，重置原有角色状态。",
+      "params": {"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"scene":{"type":"string","minLength":1},"character":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.return_to_characters",
+      "contractVersion": "1.0",
+      "description": "卸载测试角色，保留最后一次已知姓名。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"scene":{"type":"string","minLength":1},"previousCharacter":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.move",
+      "contractVersion": "1.0",
+      "description": "模拟持续 2001 至 5000 毫秒的长距离移动，可提前停止。",
+      "params": {"type":"object","additionalProperties":false,"required":["direction","durationMs"],"properties":{"direction":{"type":"string","enum":["left","right","up","down","up_left","up_right","down_left","down_right"]},"durationMs":{"type":"integer","minimum":2001,"maximum":5000},"gait":{"type":"string","enum":["walk","run"]}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.open_settings",
+      "contractVersion": "1.0",
+      "description": "重建测试复选框、单选按钮、滑块和数值输入框。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"loaded":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.open_combo",
+      "contractVersion": "1.0",
+      "description": "重建测试下拉列表。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"nodeId":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.open_edit",
+      "contractVersion": "1.0",
+      "description": "重建测试编辑框。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"nodeId":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.open_list",
+      "contractVersion": "1.0",
+      "description": "重建测试多选列表。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"nodeId":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.open_modal",
+      "contractVersion": "1.0",
+      "description": "显示测试确认窗口，返回当前窗口引用。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"nodeId":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.navigation",
+      "contractVersion": "1.0",
+      "description": "切换模拟场景，生成对应城镇、选图或副本样本。",
+      "params": {"type":"object","required":["scene"],"additionalProperties":false,"properties":{"scene":{"enum":["town","dungeon_select","dungeon"],"type":"string"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"scene":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.clear_dungeon",
+      "contractVersion": "1.0",
+      "description": "标记当前模拟场次通关，更新存活敌人但不推断死亡结算。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.update_room_enemy",
+      "contractVersion": "1.0",
+      "description": "按当前访房的敌人引用注入位置、死亡或结算变化，每次仅一项。",
+      "params": {"type":"object","required":["enemyId"],"additionalProperties":false,"properties":{"enemyId":{"type":"string","minLength":1},"position":{"type":"object","required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}},"additionalProperties":false},"status":{"enum":["dead"],"type":"string"},"settlement":{"enum":["confirmed"],"type":"string"}},"minProperties":2,"maxProperties":2},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.set_vital",
+      "contractVersion": "1.0",
+      "description": "设置当前模拟副本角色的生命或魔法值，保留上限和变化事件。",
+      "params": {"type":"object","required":["resource","current"],"additionalProperties":false,"properties":{"resource":{"enum":["hp","mp"],"type":"string"},"current":{"type":"integer","minimum":0}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.manual_cast",
+      "contractVersion": "1.0",
+      "description": "模拟手动施放未绑定的样本技能，保留独立冷却。",
+      "params": {"type":"object","additionalProperties":false,"required":["skillId"],"properties":{"skillId":{"const":511,"type":"integer"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"skillId":{"type":"integer","minimum":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.set_skill_slot",
+      "contractVersion": "1.0",
+      "description": "设置或清空当前模拟技能格。",
+      "params": {"type":"object","required":["slot","skillId"],"additionalProperties":false,"properties":{"slot":{"type":"integer","minimum":0,"maximum":11},"skillId":{"type":["integer","null"],"minimum":1,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.set_skill_binding",
+      "contractVersion": "1.0",
+      "description": "设置或清空当前模拟技能格的绑定。",
+      "params": {"type":"object","required":["slot","binding"],"additionalProperties":false,"properties":{"slot":{"enum":[0,1],"type":"integer"},"binding":{"enum":["A","S","Z",null],"type":["string","null"]}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.set_skill_level",
+      "contractVersion": "1.0",
+      "description": "设置已装入的模拟技能等级。",
+      "params": {"type":"object","required":["skillId","learnedLevel"],"additionalProperties":false,"properties":{"skillId":{"enum":[258,67,102,511],"type":"integer"},"learnedLevel":{"type":"integer","minimum":0,"maximum":255}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.set_skill_points",
+      "contractVersion": "1.0",
+      "description": "设置当前模拟角色的 SP 与 TP。",
+      "params": {"type":"object","required":["sp","tp"],"additionalProperties":false,"properties":{"sp":{"type":"integer","minimum":0,"maximum":4294967295},"tp":{"type":"integer","minimum":0,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.equip",
+      "contractVersion": "1.0",
+      "description": "交换背包与穿戴的模拟武器，同时记录两个物品实例。",
+      "params": {"type":"object","additionalProperties":false,"required":["inventorySlot","equipmentSlot"],"properties":{"inventorySlot":{"type":"string","minLength":1,"const":"1"},"equipmentSlot":{"type":"string","minLength":1,"const":"weapon"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.equip_avatar",
+      "contractVersion": "1.0",
+      "description": "交换模拟装扮的穿戴位与背包位。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.duplicate_weapon_template",
+      "contractVersion": "1.0",
+      "description": "令模拟背包武器与穿戴武器模板相同，保留各自的实例引用。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"loaded":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.repair_weapon",
+      "contractVersion": "1.0",
+      "description": "在城镇模拟修理穿戴武器。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.set_sort_lock",
+      "contractVersion": "1.0",
+      "description": "设置模拟背包武器格的整理锁。",
+      "params": {"type":"object","required":["sortLocked"],"additionalProperties":false,"properties":{"sortLocked":{"type":"boolean"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.set_stack_count",
+      "contractVersion": "1.0",
+      "description": "设置已有的模拟消耗品堆叠数量。",
+      "params": {"type":"object","additionalProperties":false,"required":["slot","count"],"properties":{"slot":{"type":"string","enum":["0","3"]},"count":{"type":"integer","minimum":1,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.redistribute_stack",
+      "contractVersion": "1.0",
+      "description": "在两个模拟消耗品格之间转移指定数量。",
+      "params": {"type":"object","additionalProperties":false,"required":["from","to","count"],"properties":{"from":{"enum":["0","3"],"type":"string"},"to":{"enum":["0","3"],"type":"string"},"count":{"type":"integer","minimum":1,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.relocate_bag_equipment",
+      "contractVersion": "1.0",
+      "description": "将模拟背包中的装备移动到空装备格。",
+      "params": {"type":"object","required":["from","to"],"additionalProperties":false,"properties":{"from":{"enum":["1","2"],"type":"string"},"to":{"enum":["1","2"],"type":"string"}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.consume_pet_food",
+      "contractVersion": "1.0",
+      "description": "消耗一个模拟宠物食品。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"slot":{"type":"string","minLength":1}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.use_consumable",
+      "contractVersion": "1.0",
+      "description": "模拟使用一个背包消耗品并记录确认事件。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "fixture",
+      "type": "action",
+      "id": "fixture.pickup_consumable",
+      "contractVersion": "1.0",
+      "description": "在模拟副本拾取一个消耗品并记录确认事件。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"changed":{"type":"boolean"}}}}}
+    }
+  ]
+}

@@ -48,14 +48,11 @@ fn mp_rates(base: usize, actor: usize) -> Option<Value> {
     if head == 0 || buckets == 0 || mask > 0xffff || !(mask + 1).is_power_of_two() {
         return None;
     }
-    let mut rates = serde_json::Map::new();
-    for id in [6, 7, 85, 95, 101, 104] {
-        rates.insert(id.to_string(), json!(mp_rate(head, buckets, mask, id)));
-    }
+    let rates = dnf_actor_sample::mp_multipliers(|id| mp_rate(head, buckets, mask, id));
     (usize::from_le_bytes(read(table)?) == head
         && usize::from_le_bytes(read(table + 0x18)?) == buckets
         && usize::from_le_bytes(read(table + 0x30)?) == mask)
-        .then_some(Value::Object(rates))
+        .then_some(rates)
 }
 
 #[cfg(test)]
@@ -140,20 +137,7 @@ fn effect(base: usize, actor: (usize, usize)) -> Option<Value> {
 // Stored mastery coefficients, before weapon eligibility and panel aggregation.
 fn rates(status: usize, start: usize, rank: u32) -> Option<Value> {
     let field = |n: usize| Some(f32::from_le_bytes(read(status.checked_add(start + n)?)?));
-    let speed = field(0)?;
-    let physical = field(0x14)?;
-    let multiplier = field(0x1c)?;
-    if rank == 0
-        || rank > 99
-        || !speed.is_finite()
-        || !physical.is_finite()
-        || !multiplier.is_finite()
-        || (multiplier - (1.0 + physical)).abs() > 0.0001
-    {
-        return None;
-    }
-    Some(json!({"active":true,"rank":rank,"attackSpeedBonus":speed,
-        "physicalAttackBonus":physical,"physicalAttackMultiplier":multiplier}))
+    dnf_actor_sample::mastery(rank, field(0)?, field(0x14)?, field(0x1c)?)
 }
 
 #[test]

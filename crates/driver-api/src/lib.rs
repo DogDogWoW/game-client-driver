@@ -95,6 +95,19 @@ pub enum PanelStatus {
     NotLoaded,
 }
 
+/// The explicit source sampling requests retained by this instance.
+pub trait EventDemand {
+    /// Distinct, nonempty data filters for subscriptions naming this exact kind.
+    /// The source must still validate the target and supported fields.
+    fn targets(&self, kind: &str) -> Vec<&Value>;
+
+    /// Shortest requested polling interval for a target. None leaves the
+    /// source at its normal cadence, including when any observer needs it.
+    fn source_interval_ms(&self, _kind: &str, _target: &Value) -> Option<u64> {
+        None
+    }
+}
+
 /// Each call is serialized by the runtime. Game adapters marshal work onto
 /// their owning thread. Node IDs identify one live incarnation of a control.
 pub trait DriverV1: Send + 'static {
@@ -106,12 +119,20 @@ pub trait DriverV1: Send + 'static {
     fn action_capabilities(&self) -> &'static [ActionCapability] {
         &[]
     }
+    /// Borrow the actions assembled for this instance without leaking its registration table.
+    fn instance_action_capabilities(&self) -> &[ActionCapability] {
+        self.action_capabilities()
+    }
     /// Fields an adapter may expose for each role returned by `ui.read`.
     fn ui_read_capabilities(&self) -> &'static [UiReadCapability] {
         &[]
     }
     fn event_kinds(&self) -> &'static [&'static str] {
         &[]
+    }
+    /// Borrow the event sources actually installed on this instance.
+    fn instance_event_kinds(&self) -> &[&'static str] {
+        self.event_kinds()
     }
     /// Scene names where a driver-specific event can be observed.
     /// An empty slice leaves the scene scope unspecified.
@@ -225,6 +246,24 @@ pub trait DriverV1: Send + 'static {
         None
     }
 
+    /// Recheck mutable safety conditions immediately before a new write.
+    /// This must not block receipt replay, status queries or stop requests.
+    fn action_ready(&self) -> DriverResult<()> {
+        Ok(())
+    }
+
+    /// Optional negotiated lifecycle action. Its arguments are the authenticated
+    /// process id and an explicit confirmation. Older drivers retain their protocol.
+    fn close_action(&self) -> Option<(&'static str, &'static str)> {
+        None
+    }
+
+    /// A bounded, already available observation for the one executing action.
+    /// Never poll native state or start another task to answer action.status.
+    fn action_progress(&self) -> Option<Value> {
+        None
+    }
+
     /// Input-holding actions need release evidence before a queued replacement starts.
     fn action_holds_input(&self, _action: &Value) -> bool {
         false
@@ -235,13 +274,45 @@ pub trait DriverV1: Send + 'static {
         None
     }
 
-    /// Identifies the state boundary for replacements.
+    /// Revalidate ordinary accepted writes at dispatch as well as replacements.
+    /// Use the latest available state at admission and a fresh sample before writing.
+    fn guard_queued_actions(&self) -> bool {
+        false
+    }
+
+    /// Identifies the state boundary for deferred writes.
     fn control_scope(&self, snapshot: &Value) -> Value {
         serde_json::json!([snapshot["scene"], snapshot["character"], snapshot["modal"]])
     }
 
+    /// Session visibility for capability names (including `act.<kind>`), extension
+    /// names and event kinds. Adapters must still validate the actual payload.
     fn capability_supported(&self, _capability: &str, _api: ApiVersion) -> bool {
         true
+    }
+
+    /// Check delivery for this individual filter. Targets are supplied only
+    /// when the filter explicitly names this event kind.
+    fn event_filter_allowed(&self, _kind: &str, _explicit_target: Option<&Value>) -> bool {
+        true
+    }
+
+    /// Apply scope restrictions to the actual data as well as the filter.
+    /// Broad reads and category subscriptions must respect the same scope.
+    fn event_data_allowed(&self, _kind: &str, _data: &Value) -> bool {
+        true
+    }
+
+    /// Sample streams need an explicit target and a fresh post-subscription
+    /// sample. Fixed-cadence sources may opt in without supporting throttling.
+    fn event_is_sample(&self, kind: &str) -> bool {
+        self.source_interval_supported(kind)
+    }
+
+    /// Opt in only for explicit sample sources that honor the shared demand.
+    /// This never limits delivery of discrete events or promises a frame rate.
+    fn source_interval_supported(&self, _kind: &str) -> bool {
+        false
     }
 
     fn event_category<'a>(&self, kind: &'a str) -> Option<&'a str> {
@@ -284,12 +355,36 @@ pub trait DriverV1: Send + 'static {
     fn poll(&mut self) -> Vec<DriverEvent> {
         Vec::new()
     }
+    /// Optional access to explicit targets during the usual polling cycle.
+    fn poll_with_demand(&mut self, _demand: &dyn EventDemand) -> Vec<DriverEvent> {
+        self.poll()
+    }
     /// Lets the driver associate later observations with a completed runtime request.
     fn action_completed(&mut self, _action_id: &str, _outcome: &ActionOutcome) {}
     /// Receives one structured JSON record for each operation stage.
     fn operation_log(&mut self, record: &Value) {
         use std::io::Write;
         let _ = writeln!(std::io::stderr().lock(), "{record}");
+    }
+    /// Pure preflight under the instance lock. An adapter opting in must classify
+    /// each branch before execution, including mixed read/write extensions.
+    /// The default preserves the scheduling behavior of existing drivers.
+    fn extension_is_write(
+        &self,
+        _name: &str,
+        _params: &Value,
+        _api: ApiVersion,
+    ) -> DriverResult<bool> {
+        Ok(false)
+    }
+    /// Dispatch using the session's negotiated Agent API version.
+    fn extension_for_api(
+        &mut self,
+        name: &str,
+        params: Value,
+        _api: ApiVersion,
+    ) -> DriverResult<Value> {
+        self.extension(name, params)
     }
     fn extension(&mut self, name: &str, _params: Value) -> DriverResult<Value> {
         Err(DriverError::new(

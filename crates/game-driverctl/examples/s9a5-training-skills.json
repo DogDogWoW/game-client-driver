@@ -17,13 +17,13 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action": {"kind": "press_binding", "bindingId": {"$ref": "firstBinding"}, "durationMs": 100}},
+      "method": "biz",
+      "params": ["act", "input.press_binding", {"bindingId": {"$ref": "firstBinding"}, "durationMs": 100}, "--contract-version", "1.0"],
       "assert": [
-        {"path": "/detail/binding/actionId", "equals": {"$ref": "firstBinding"}},
-        {"path": "/detail/keyPublished", "equals": true},
-        {"path": "/detail/released", "equals": true},
-        {"path": "/detail/releaseInterrupted", "equals": false}
+        {"path": "/receipt/detail/binding/actionId", "equals": {"$ref": "firstBinding"}},
+        {"path": "/receipt/detail/keyPublished", "equals": true},
+        {"path": "/receipt/detail/released", "equals": true},
+        {"path": "/receipt/detail/releaseInterrupted", "equals": false}
       ]
     },
     {
@@ -35,13 +35,13 @@
       "params": {"path": "/snapshot/details/combat_action_state", "equals": 0, "timeoutMs": 10000}
     },
     {
-      "method": "act",
-      "params": {"action": {"kind": "press_binding", "bindingId": {"$ref": "secondBinding"}, "durationMs": 100}},
+      "method": "biz",
+      "params": ["act", "input.press_binding", {"bindingId": {"$ref": "secondBinding"}, "durationMs": 100}, "--contract-version", "1.0"],
       "assert": [
-        {"path": "/detail/binding/actionId", "equals": {"$ref": "secondBinding"}},
-        {"path": "/detail/keyPublished", "equals": true},
-        {"path": "/detail/released", "equals": true},
-        {"path": "/detail/releaseInterrupted", "equals": false}
+        {"path": "/receipt/detail/binding/actionId", "equals": {"$ref": "secondBinding"}},
+        {"path": "/receipt/detail/keyPublished", "equals": true},
+        {"path": "/receipt/detail/released", "equals": true},
+        {"path": "/receipt/detail/releaseInterrupted", "equals": false}
       ]
     },
     {
@@ -54,12 +54,12 @@
       "params": {"path": "/snapshot/details/combat_action_state", "equals": 0, "timeoutMs": 10000}
     },
     {
-      "method": "act",
-      "params": {"action": {"kind": "press_binding", "bindingId": {"$ref": "returnBinding"}, "durationMs": 100}},
+      "method": "biz",
+      "params": ["act", "input.press_binding", {"bindingId": {"$ref": "returnBinding"}, "durationMs": 100}, "--contract-version", "1.0"],
       "assert": [
-        {"path": "/detail/binding/actionId", "equals": {"$ref": "returnBinding"}},
-        {"path": "/detail/keyPublished", "equals": true},
-        {"path": "/detail/released", "equals": true}
+        {"path": "/receipt/detail/binding/actionId", "equals": {"$ref": "returnBinding"}},
+        {"path": "/receipt/detail/keyPublished", "equals": true},
+        {"path": "/receipt/detail/released", "equals": true}
       ]
     },
     {

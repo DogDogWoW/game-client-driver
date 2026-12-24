@@ -1,12 +1,12 @@
 {
   "steps": [
     {"method":"state","assert":[{"path":"/snapshot/scene","equals":"town"}]},
-    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":true}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/open","equals":true}]},
-    {"method":"ui.find","params":{"name":"背包","role":"window","visible":true},"capture":{"inventory":"/0/id"}},
+    {"method":"biz","params":["act","ui.set_panel_open",{"panel":"inventory","open":true},"--contract-version","1.0","--wait","effect","--timeout-ms",3000],"capture":{"inventoryRef":"/readback/value/windowRef"},"assert":[{"path":"/phase","equals":"observed"},{"path":"/receipt/detail/open","equals":true},{"path":"/effect","equals":true},{"path":"/readback/value/open","equals":true}]},
+    {"method":"ui.find","params":{"id":{"$ref":"inventoryRef"},"role":"window","visible":true},"capture":{"inventory":"/0/id"}},
     {"method":"ui.tree","params":{"parent":{"$ref":"inventory"}},"select":{"path":"/selected","equals":false},"capture":{"tab":"/id"}},
-    {"method":"act","params":{"action":{"kind":"click","node":{"$ref":"tab"}}},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"biz","params":["act","ui.click",{"node":{"$ref":"tab"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"}]},
     {"method":"ui.find","params":{"id":{"$ref":"tab"},"selected":true},"assert":[{"path":"/0/id","equals":{"$ref":"tab"}}]},
-    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":false}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/open","equals":false}]},
+    {"method":"biz","params":["act","ui.set_panel_open",{"panel":"inventory","open":false},"--contract-version","1.0","--wait","effect","--timeout-ms",3000],"assert":[{"path":"/phase","equals":"observed"},{"path":"/receipt/detail/open","equals":false},{"path":"/effect","equals":true},{"path":"/readback/value/open","equals":false}]},
     {"method":"ui.find","params":{"id":{"$ref":"inventory"}},"assert":[{"path":"","equals":[]}]}
   ]
 }

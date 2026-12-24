@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "skill",
+      "type": "query",
+      "id": "skill.shortcuts",
+      "contractVersion": "1.0",
+      "description": "读取当前快捷栏页及可核实的技能信息。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["page","slots"],"properties":{"page":{"type":"integer","minimum":0},"slots":{"type":"array","items":{"type":["integer","null"],"minimum":0}},"levels":{"type":"array","items":{"type":["integer","null"],"minimum":0}}}},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "skill",
+      "type": "query",
+      "id": "skill.grid",
+      "contractVersion": "1.0",
+      "description": "读取当前窗口的技能、界面等级和待提交变更。等级来源见 scope.levelSource，草稿等级不证明已正式学习。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["open"],"properties":{"open":{"type":"boolean"},"windowRef":{"type":["string","null"],"minLength":1},"data":{"type":["object","null"]}}},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "skill",
+      "type": "action",
+      "id": "skill.select",
+      "contractVersion": "1.0",
+      "description": "选中指定技能，核对窗口与当前界面等级。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","skillId","level"],"properties":{"windowRef":{"type":"string","minLength":1},"skillId":{"type":"integer","minimum":0},"level":{"type":"integer","minimum":0}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "skillId":{"type":"integer"},"accepted":{"type":["boolean","null"]}
+        }}
+      }},
+      "reads": ["skill.grid"],
+      "requires": [{"type":"query","id":"skill.grid","contractVersion":"1.0"}]
+    },
+    {
+      "module": "skill",
+      "type": "action",
+      "id": "skill.increase_draft",
+      "contractVersion": "1.0",
+      "description": "为指定技能增加一级待提交草稿，不提交学习。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","skillId","level"],"properties":{"windowRef":{"type":"string","minLength":1},"skillId":{"type":"integer","minimum":0},"level":{"type":"integer","minimum":0}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "skillId":{"type":"integer"},"accepted":{"type":["boolean","null"]}
+        }}
+      }},
+      "reads": ["skill.grid"],
+      "requires": [{"type":"query","id":"skill.grid","contractVersion":"1.0"}]
+    },
+    {
+      "module": "skill",
+      "type": "query",
+      "id": "skill.learned",
+      "contractVersion": "1.0",
+      "description": "读取指定技能的当前正式等级，独立于技能窗口和未提交草稿。",
+      "params": {"type":"object","additionalProperties":false,"required":["skillId"],"properties":{"skillId":{"type":"integer","minimum":0}}},
+      "result": {
+        "type": "object",
+        "required": ["value","scope","complete"],
+        "properties": {
+          "value": {"type":"object","required":["skillId","level"],"properties":{"skillId":{"type":"integer","minimum":0},"level":{"type":"integer","minimum":0}}},
+          "scope": {"type":"object"},
+          "complete": {"type":"boolean"}
+        }
+      }
+    },
+    {
+      "module": "skill",
+      "type": "query",
+      "id": "skill.learning",
+      "contractVersion": "1.0",
+      "description": "读取单项学习草稿、当前确认框及其归属、相关任务窗口。只用 ready 为真时的 windowRef 执行对应阶段。费用无法核实时保留 null。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {
+        "type": "object",
+        "required": ["value","scope","complete"],
+        "properties": {
+          "value": {
+            "type": "object",
+            "required": ["learn","learnDialog","quests","cost"],
+            "properties": {
+              "learn": {
+                "type": ["object","null"],
+                "required": ["open","confirmOpen","ready","bound","step"],
+                "properties": {
+                  "open": {"type":"boolean"},
+                  "confirmOpen": {"type":"boolean"},
+                  "ready": {"type":"boolean"},
+                  "bound": {"type":"boolean"},
+                  "step": {"type":["string","null"],"minLength":1},
+                  "windowRef": {"type":"string","minLength":1},
+                  "skillId": {"type":"integer","minimum":0},
+                  "level": {"type":"integer","minimum":0},
+                  "learnedLevel": {"type":"integer","minimum":0},
+                  "selected": {"type":"boolean"},
+                  "confirmEnabled": {"type":"boolean"},
+                  "buttonVisible": {"type":["boolean","null"]},
+                  "buttonEnabled": {"type":["boolean","null"]}
+                }
+              },
+              "learnDialog": {"type":["boolean","null"]},
+              "quests": {
+                "type": ["object","null"],
+                "required": ["open"],
+                "properties": {
+                  "open": {"type":"boolean"},
+                  "windowRef": {"type":"string","minLength":1},
+                  "data": {"type":["object","null"],"properties":{"page":{"type":"integer","minimum":0},"active":{"type":["boolean","null"]}}}
+                }
+              },
+              "cost": {"type":["object","null"]}
+            }
+          },
+          "scope": {"type":"object"},
+          "complete": {"type":"boolean"}
+        }
+      }
+    },
+    {
+      "module": "skill",
+      "type": "query",
+      "id": "skill.shortcut_state",
+      "contractVersion": "1.0",
+      "description": "一次读取快捷栏和拖动界面状态。以当前页、指定起止槽、来源等级及窗口引用核对操作，缺失读数保留未知。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {
+        "type": "object",
+        "required": ["value","scope","complete"],
+        "properties": {
+          "value": {
+            "type": "object",
+            "required": ["shortcuts","shortcutUi"],
+            "properties": {
+              "shortcuts": {
+                "type": ["object","null"],
+                "properties": {
+                  "page": {"type":"integer","minimum":0},
+                  "slots": {"type":"array","items":{"type":["integer","null"],"minimum":0}},
+                  "levels": {"type":"array","items":{"type":["integer","null"],"minimum":0}},
+                  "unavailable": {"type":"string","minLength":1}
+                }
+              },
+              "shortcutUi": {
+                "type": ["object","null"],
+                "required": ["status","released"],
+                "properties": {
+                  "windowRef": {"type":["string","null"],"minLength":1},
+                  "status": {"type":"string","minLength":1},
+                  "released": {"type":"boolean"},
+                  "pointerIdle": {"type":"boolean"},
+                  "hudActive": {"type":"boolean"},
+                  "unobstructed": {"type":"boolean"},
+                  "picked": {"type":"boolean"},
+                  "delivered": {"type":"boolean"},
+                  "sourceSlot": {"type":"integer","minimum":0},
+                  "targetSlot": {"type":"integer","minimum":0},
+                  "skillId": {"type":"integer","minimum":0},
+                  "controls": {"type":"array","items":{"type":["object","null"]}}
+                }
+              }
+            }
+          },
+          "scope": {"type":"object"},
+          "complete": {"type":"boolean"}
+        }
+      }
+    },
+    {
+      "module": "skill",
+      "type": "action",
+      "id": "skill.learn",
+      "contractVersion": "1.1",
+      "description": "提交唯一的一级升降，可能直接生效或停在新提示。只接受显式授权的未知普通学习费用，不代为确认。",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["character","windowRef","skillId","expectedLevel","targetLevel","allowUnknownCost"],
+        "properties": {
+          "character": {"type":"string","minLength":1},
+          "windowRef": {"type":"string","minLength":1},
+          "skillId": {"type":"integer","minimum":0},
+          "expectedLevel": {"type":"integer","minimum":0},
+          "targetLevel": {"type":"integer","minimum":0},
+          "allowUnknownCost": {"type":"boolean","const":true}
+        }
+      },
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "skillId":{"type":"integer"},"learnedLevel":{"type":"integer"},"level":{"type":"integer"}
+        }}
+      }},
+      "reads": ["skill.learning","skill.learned"],
+      "requires": [{"type":"query","id":"skill.learning","contractVersion":"1.0"},{"type":"query","id":"skill.learned","contractVersion":"1.0"}]
+    },
+    {
+      "module": "skill",
+      "type": "action",
+      "id": "skill.confirm_learn",
+      "contractVersion": "1.1",
+      "description": "只确认本次普通学习打开并绑定的提示。核对原正式等级、唯一的一级升降及对未知费用的授权，独立读取正式等级。",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["character","windowRef","skillId","expectedLevel","targetLevel","allowUnknownCost"],
+        "properties": {
+          "character": {"type":"string","minLength":1},
+          "windowRef": {"type":"string","minLength":1},
+          "skillId": {"type":"integer","minimum":0},
+          "expectedLevel": {"type":"integer","minimum":0},
+          "targetLevel": {"type":"integer","minimum":0},
+          "allowUnknownCost": {"type":"boolean","const":true}
+        }
+      },
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "skillId":{"type":"integer"},"learnedLevel":{"type":"integer"},"level":{"type":"integer"}
+        }}
+      }},
+      "reads": ["skill.learning","skill.learned"],
+      "requires": [{"type":"query","id":"skill.learning","contractVersion":"1.0"},{"type":"query","id":"skill.learned","contractVersion":"1.0"}],
+      "effect": {
+        "query": "skill.learned",
+        "contractVersion": "1.0",
+        "args": {"skillId":"skillId"},
+        "scope": {"scene":"town","levelSource":"learned"},
+        "identity": {"character":"/scope/character","skillId":"/value/skillId"},
+        "expected": {"expectedLevel":"/value/level"},
+        "target": {"targetLevel":"/value/level"}
+      },
+      "options": {"waitFor":["accepted","effect"]}
+    },
+    {
+      "module": "skill",
+      "type": "action",
+      "id": "skill.move_shortcut",
+      "contractVersion": "1.1",
+      "description": "未指定目标技能时只向空槽移动。交换须同时明确当前目标技能与等级，拖放一次并核对两端技能、等级及释放。",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["character","windowRef","page","sourceSlot","targetSlot","skillId","level"],
+        "properties": {
+          "character": {"type":"string","minLength":1},
+          "windowRef": {"type":"string","minLength":1},
+          "page": {"type":"integer","minimum":0},
+          "sourceSlot": {"type":"integer","minimum":0},
+          "targetSlot": {"type":"integer","minimum":0},
+          "skillId": {"type":"integer","minimum":0},
+          "level": {"type":"integer","minimum":1},
+          "targetSkillId": {"type":"integer","minimum":0},
+          "targetLevel": {"type":"integer","minimum":1}
+        }
+      },
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "page":{"type":"integer"},"level":{"type":"integer"},
+          "stopRequested":{"type":"boolean"},"stopped":{"type":"boolean"},"skillId":{"type":"integer"},"dragId":{"type":"integer"},"sourceRef":{"type":"string"},"sourceSlot":{"type":"integer"},"targetSlot":{"type":"integer"},"targetSkillId":{"type":["integer","null"]},"targetLevel":{"type":["integer","null"]},"picked":{"type":"boolean"},"delivered":{"type":"boolean"},"observed":{"type":"boolean"}
+        }}
+      }},
+      "reads": ["skill.shortcut_state","skill.shortcuts"],
+      "requires": [{"type":"query","id":"skill.shortcut_state","contractVersion":"1.0"},{"type":"query","id":"skill.shortcuts","contractVersion":"1.0"}]
+    },
+    {
+      "module": "skill",
+      "type": "query",
+      "id": "skill.learned_list",
+      "contractVersion": "1.0",
+      "description": "读取当前技能页已学技能，可按编号过滤。冷却毫秒数与快捷栏、指令按键均允许独立未知。",
+      "params": {"type":"object","required":[],"properties":{"skillId":{"type":"integer","minimum":0,"maximum":4294967295}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["status","character","page","source","skills"],"properties":{"status":{"type":"string","enum":["loaded","not_loaded"]},"character":{"type":["string","null"]},"page":{"type":["integer","null"]},"source":{"type":"string","minLength":1},"skills":{"type":"array","items":{"type":"object","required":["skillId","learnedLevel","slots","cooldownMs","cooldownReady","commandKeys"],"properties":{"skillId":{"type":"integer","minimum":0},"learnedLevel":{"type":"integer","minimum":1},"slots":{"type":["array","null"],"items":{"type":"string"}},"cooldownMs":{"type":["integer","null"],"minimum":0},"cooldownReady":{"type":["boolean","null"]},"commandKeys":{"type":["array","null"],"items":{"type":"integer","minimum":0}}}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "skill",
+      "type": "action",
+      "id": "skill.scroll_grid",
+      "contractVersion": "1.0",
+      "description": "滚动当前技能网格至指定位置，复核原窗口与位置。操作后须重新读取网格。",
+      "params": {"type":"object","required":["windowRef","position"],"properties":{"windowRef":{"type":"string","minLength":1},"position":{"type":"integer","minimum":0,"maximum":2147483647}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"before":{"type":"integer","minimum":0},"position":{"type":["integer","null"],"minimum":0},"maxPosition":{"type":"integer","minimum":0}}}}},
+      "reads": ["skill.grid"],
+      "requires": [{"type":"query","id":"skill.grid","contractVersion":"1.0"}]
+    },
+    {
+      "module": "skill",
+      "type": "action",
+      "id": "skill.decrease_draft",
+      "contractVersion": "1.1",
+      "description": "核对当前窗口、所选技能和草稿等级，使用原生等级编辑器降低一级。不提交、不确认。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","skillId","level"],"properties":{"windowRef":{"type":"string","minLength":1},"skillId":{"type":"integer","minimum":0},"level":{"type":"integer","minimum":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"skillId":{"type":"integer"},"accepted":{"type":["boolean","null"]}}}}},
+      "reads": ["skill.grid"],
+      "requires": [{"type":"query","id":"skill.grid","contractVersion":"1.0"}]
+    }
+  ]
+}

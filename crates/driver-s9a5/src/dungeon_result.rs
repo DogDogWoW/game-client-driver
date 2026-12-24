@@ -4,19 +4,29 @@ use crate::{
     roster::Binding,
     window_thread, world,
 };
-use driver_dnf::{ApiVersion, DriverError, DriverResult, Extension};
+use driver_api::{DriverError, DriverResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::num::NonZeroU64;
 
-pub(crate) const EXTENSION: &str = "s9a5.dungeon_result";
 const POPUP_MANAGER: usize = 0xC5B_7D70;
 const RESULT_TABLE: usize = 0x9AC_8278;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Request {
-    visit_id: Option<NonZeroU64>,
+pub(crate) struct Request {
+    expected_run_id: Option<NonZeroU64>,
+    expected_visit_id: Option<NonZeroU64>,
+}
+
+impl Request {
+    fn matches(&self, run: u64, visit: u64) -> bool {
+        self.expected_run_id
+            .is_none_or(|expected| expected.get() == run)
+            && self
+                .expected_visit_id
+                .is_none_or(|expected| expected.get() == visit)
+    }
 }
 
 fn layout() -> Option<usize> {
@@ -30,27 +40,17 @@ pub(crate) fn supported() -> bool {
     world::supported() && layout().is_some()
 }
 
-pub(crate) fn extension() -> Extension {
-    Extension {
-        name: EXTENSION.into(),
-        version: ApiVersion::V1,
-        params: json!({"type":"object","additionalProperties":false,
-            "properties":{"visitId":{"type":"integer","minimum":1}}}),
-        result: json!({"type":"object","required":["room","stage"]}),
-    }
-}
-
-pub(crate) fn query(log: &mut ClientLog, binding: Binding, params: Value) -> DriverResult<Value> {
-    let request: Request = serde_json::from_value(params)
-        .map_err(|_| DriverError::new("invalid_params", "Expected an optional visitId"))?;
+pub(crate) fn query(
+    log: &mut ClientLog,
+    binding: Binding,
+    request: Request,
+) -> DriverResult<Value> {
     log.refresh();
+    let run = log.dungeon_run().ok_or_else(unavailable)?;
     let Some((dungeon, visit, false)) = log.room_progress() else {
         return Err(unavailable());
     };
-    if request
-        .visit_id
-        .is_some_and(|expected| expected.get() != visit)
-    {
+    if !request.matches(run, visit) {
         return Err(changed());
     }
 
@@ -61,11 +61,11 @@ pub(crate) fn query(log: &mut ClientLog, binding: Binding, params: Value) -> Dri
         Ok((cell, stage))
     })?;
     log.refresh();
-    if log.room_progress() != Some((dungeon, visit, false)) {
+    if log.dungeon_run() != Some(run) || log.room_progress() != Some((dungeon, visit, false)) {
         return Err(changed());
     }
     Ok(
-        json!({"room":{"dungeonId":dungeon,"visitId":visit,"mapIndex":cell.map_index,
+        json!({"room":{"dungeonId":dungeon,"runId":run,"visitId":visit,"mapIndex":cell.map_index,
         "cell":[cell.x,cell.y]},"stage":stage}),
     )
 }
@@ -88,4 +88,23 @@ fn changed() -> DriverError {
         "room_changed",
         "The S9A5 dungeon result belongs to a different room visit",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settlement_stage_never_reuses_another_run_or_visit() {
+        let expected: Request =
+            serde_json::from_value(json!({"expectedRunId":9,"expectedVisitId":12})).unwrap();
+        assert!(expected.matches(9, 12));
+        assert!(!expected.matches(9, 13));
+        assert!(!expected.matches(10, 12));
+        assert!(serde_json::from_value::<Request>(json!({"expectedVisitId":0})).is_err());
+        assert!(serde_json::from_value::<Request>(json!({"visitId":12})).is_err());
+        assert!(serde_json::from_value::<Request>(json!({}))
+            .unwrap()
+            .matches(8, 14));
+    }
 }

@@ -1,124 +1,167 @@
-use driver_dnf::{
-    Action, ActionCapability, ActionEvidence, ActionOutcome, ApiVersion, DriverError, DriverIdentity, DriverInfo,
-    DriverResult, DnfDriver, Extension, Panel, Snapshot, UiContent, UiNode, DRIVER_API_VERSION,
+use super::{
+    inventory::{Inventory, InventoryRead, PanelRequest, PanelTask},
+    readback::{Actor, Frame, Notice, Scene},
 };
+use driver_api::*;
 use serde_json::{json, Value};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
-const INVENTORY_STATE: &str = "s5a3.inventory_state";
-const CHARACTER_ROSTER: &str = "s5a3.character_roster";
-const NATIVE_UI_UNAVAILABLE: &str = "The S5A3 host has no verified native inventory binding";
+pub(super) const CALL_LIMIT: Duration = Duration::from_millis(400);
+pub(super) const CLOSE: &str = "dnf.ui.close_client";
 
 #[derive(Clone, Copy)]
-pub(super) enum Inventory {
-    Closed,
-    Open(usize),
-}
-
-impl Inventory {
-    pub(super) fn is_open(self) -> bool {
-        matches!(self, Self::Open(_))
-    }
-}
-
 pub(super) struct NativeUi {
-    pub snapshot: fn() -> DriverResult<Snapshot>,
-    pub inventory: fn() -> DriverResult<Option<Inventory>>,
-    pub set_inventory: fn(bool) -> DriverResult<ActionOutcome>,
-    pub roster: fn() -> DriverResult<Vec<String>>,
-    pub select_character: fn(String) -> DriverResult<ActionOutcome>,
-    pub confirm_notice: fn() -> DriverResult<ActionOutcome>,
+    pub inventory: fn(Instant) -> DriverResult<Option<InventoryRead>>,
+    pub set_inventory: fn(&PanelRequest, Instant) -> DriverResult<Actor>,
+    pub roster: fn() -> DriverResult<(usize, Vec<String>)>,
+    pub select_character: fn(String, Option<usize>) -> DriverResult<ActionOutcome>,
+    pub confirm_notice: fn(Actor, Notice) -> DriverResult<ActionOutcome>,
 }
 
-pub struct S5a3Driver {
-    close: fn() -> DriverResult<ActionOutcome>,
-    window_ready: fn() -> Option<bool>,
-    native: Option<NativeUi>,
-    inventory_object: Option<usize>,
-    inventory_generation: u64,
+pub(super) struct S5a3Driver {
+    pub close: fn() -> DriverResult<ActionOutcome>,
+    pub closing: bool,
+    pub entry_unknown: bool,
+    snapshot: fn(bool) -> (Frame, Value),
+    write_ready: fn() -> DriverResult<()>,
+    pub native: Option<NativeUi>,
+    instance: String,
+    generation: u64,
+    epoch: u64,
+    scene: Scene,
+    pub actor: Option<Actor>,
+    pub inventory_node: Option<(Inventory, String)>,
+    pub notice: Option<(Notice, String)>,
+    pub consumed_notice: Option<(Actor, Notice)>,
+    pub wake: Option<ActionWaker>,
+    pub panel: Option<PanelTask>,
+    pub unconfirmed: Option<PanelRequest>,
 }
 
-const ACTIONS: [ActionCapability; 4] = [
-    ActionCapability {
-        kind: "close",
-        evidence: ActionEvidence::DispatchOnly,
-        transport: "window_message",
-        scenes: &[],
-    },
-    ActionCapability {
-        kind: "set_panel_open",
-        evidence: ActionEvidence::Observed,
-        transport: "native_ui",
-        scenes: &["town"],
-    },
-    ActionCapability {
-        kind: "select_character",
-        evidence: ActionEvidence::DispatchOnly,
-        transport: "native_ui",
-        scenes: &["character_select"],
-    },
-    ActionCapability {
-        kind: "click",
-        evidence: ActionEvidence::DispatchOnly,
-        transport: "native_ui",
-        scenes: &["town"],
-    },
-];
-
-pub(super) fn key_notice_ref() -> String {
-    format!("s5a3:confirm_key_notice:{}", std::process::id())
+pub(super) fn unavailable() -> DriverError {
+    DriverError::new("unsupported", "No verified S5A3 native UI binding")
 }
 
 impl S5a3Driver {
-    pub(super) fn new(
+    pub fn new(
         close: fn() -> DriverResult<ActionOutcome>,
-        window_ready: fn() -> Option<bool>,
+        snapshot: fn(bool) -> (Frame, Value),
+        write_ready: fn() -> DriverResult<()>,
         native: Option<NativeUi>,
     ) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let created = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let instance = format!(
+            "{}:{created}:{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
         Self {
             close,
-            window_ready,
+            closing: false,
+            entry_unknown: false,
+            snapshot,
+            write_ready,
             native,
-            inventory_object: None,
-            inventory_generation: 0,
+            instance,
+            generation: 0,
+            epoch: 0,
+            scene: Scene::Unknown,
+            actor: None,
+            inventory_node: None,
+            notice: None,
+            consumed_notice: None,
+            wake: None,
+            panel: None,
+            unconfirmed: None,
         }
     }
 
-    fn inventory_view(&mut self) -> Value {
-        let inventory = self
+    fn node_id(&mut self, role: &str) -> String {
+        self.generation += 1;
+        format!("s5a3:{role}:{}:{}", self.instance, self.generation)
+    }
+
+    pub fn observe(
+        &mut self,
+        scene: Scene,
+        actor: Option<Actor>,
+        roster_ready: Option<bool>,
+        inventory: Option<Inventory>,
+    ) {
+        // A missing sample invalidates the public handles below, but cannot
+        // undo a dispatch. Only positive evidence retires the previous owner.
+        let roster = matches!(scene, Scene::CharacterSelect(_)) && roster_ready == Some(true);
+        if scene == Scene::Town && actor.is_some() {
+            self.entry_unknown = false;
+        }
+        if self.consumed_notice.as_ref().is_some_and(|(owner, _)| {
+            roster || actor.as_ref().is_some_and(|current| owner != current)
+        }) {
+            self.consumed_notice = None;
+        }
+        if let Some(request) = &self.unconfirmed {
+            let resolved = roster
+                || actor.as_ref().is_some_and(|current| {
+                    !request.matches(current)
+                        || inventory.is_some_and(|state| state.is_open() == request.open)
+                });
+            // This only unlocks a new scope. It never rewrites the old receipt.
+            if resolved && (self.write_ready)().is_ok() {
+                self.unconfirmed = None;
+            }
+        }
+        if self.scene != scene || self.actor != actor {
+            self.scene = scene;
+            self.actor = actor;
+            self.epoch += 1;
+            self.inventory_node = None;
+            self.notice = None;
+        }
+    }
+
+    pub fn inventory_view(&mut self) -> (Option<bool>, Option<String>) {
+        let read = self
             .native
-            .as_ref()
-            .and_then(|ui| (ui.inventory)().ok().flatten());
-        let object = match inventory {
-            Some(Inventory::Open(object)) => Some(object),
-            _ => None,
+            .and_then(|ui| (ui.inventory)(Instant::now() + CALL_LIMIT).ok().flatten());
+        let Some(InventoryRead { actor, state }) = read else {
+            self.inventory_node = None;
+            return (None, None);
         };
-        if object != self.inventory_object {
-            self.inventory_object = object;
-            self.inventory_generation += 1;
+        self.observe(Scene::Town, Some(actor), None, Some(state));
+        if state == Inventory::Closed {
+            self.inventory_node = None;
+        } else if self
+            .inventory_node
+            .as_ref()
+            .is_none_or(|(prior, _)| *prior != state)
+        {
+            self.inventory_node = Some((state, self.node_id("inventory")));
         }
-        let window_ref = object.map(|_| {
-            format!(
-                "s5a3:inventory:{}:{}",
-                std::process::id(),
-                self.inventory_generation
-            )
-        });
-        json!({"open":inventory.map(Inventory::is_open),"windowRef":window_ref})
+        (
+            Some(state.is_open()),
+            self.inventory_node.as_ref().map(|(_, id)| id.clone()),
+        )
     }
 
-    fn inventory_node(&mut self) -> Option<UiNode> {
-        let sample = self.inventory_view();
-        let id = sample["windowRef"].as_str()?.to_owned();
-        Some(UiNode {
+    fn inventory_root(&mut self) -> DriverResult<Option<UiNode>> {
+        self.native.ok_or_else(unavailable)?;
+        Ok(self.inventory_view().1.map(|id| UiNode {
             id,
             role: "window".into(),
             visible: Some(true),
             ..UiNode::default()
-        })
+        }))
     }
 }
 
-impl DnfDriver for S5a3Driver {
+impl DriverV1 for S5a3Driver {
     fn identity(&self) -> Option<DriverIdentity> {
         Some(DriverIdentity {
             game_id: "dnf".into(),
@@ -129,242 +172,151 @@ impl DnfDriver for S5a3Driver {
     }
 
     fn info(&self) -> DriverInfo {
-        let mut capabilities = vec!["act.close".into(), "state.client_window.ready".into()];
-        let mut extensions = Vec::new();
+        let mut capabilities = vec![
+            "state.client_window.ready",
+            "state.client_window.responding",
+            "state.client_window.quietStartupState",
+            "state.client_window.quietStartupActive",
+        ];
         if self.native.is_some() {
             capabilities.extend([
-                "act.set_panel_open".into(),
-                "act.select_character".into(),
-                "act.click".into(),
-                "ui.read".into(),
+                "state.control_epoch",
+                "state.character_roster_ready",
+                "state.character_entry_unconfirmed",
+                "state.key_notice_confirmation",
+                "ui.tree",
+                "ui.find",
+                "ui.read",
             ]);
-            extensions.push(Extension {
-                name: CHARACTER_ROSTER.into(),
-                version: ApiVersion::V1,
-                params: json!({"type":"object","additionalProperties":false}),
-                result: json!({"type":"object","required":["characters"],
-                    "properties":{"characters":{"type":"array"}}}),
-            });
         }
-        extensions.push(Extension {
-            name: INVENTORY_STATE.into(),
-            version: ApiVersion::V1,
-            params: json!({"type":"object","additionalProperties":false}),
-            result: json!({"type":"object","required":["open","windowRef"],
-                "properties":{"open":{"type":["boolean","null"]},"windowRef":{"type":["string","null"]}}}),
-        });
         DriverInfo {
             driver: "s5a3".into(),
             build: "24.9.12.0-x86".into(),
             api: DRIVER_API_VERSION,
-            capabilities,
-            extensions,
+            capabilities: capabilities.into_iter().map(String::from).collect(),
+            extensions: Vec::new(),
         }
     }
 
-    fn action_capabilities(&self) -> &'static [ActionCapability] {
-        if self.native.is_some() {
-            &ACTIONS
-        } else {
-            &ACTIONS[..1]
+    fn state(&mut self) -> DriverResult<Value> {
+        let (frame, mut details) = (self.snapshot)(self.native.is_some());
+        self.observe(frame.scene, frame.actor, frame.roster_ready, None);
+        // An unreadable button or transient modal failure is not dismissal.
+        if frame.scene == Scene::Town && frame.modal == Some(false)
+            || frame.notice.is_some_and(|n| {
+                self.consumed_notice
+                    .as_ref()
+                    .is_some_and(|(_, old)| *old != n)
+            })
+        {
+            self.consumed_notice = None;
         }
-    }
-
-    fn state(&mut self) -> DriverResult<Snapshot> {
-        let mut snapshot = self
-            .native
-            .as_ref()
-            .and_then(|ui| (ui.snapshot)().ok())
-            .unwrap_or_else(|| Snapshot {
-                scene: "unknown".into(),
-                modal: Some("unknown".into()),
-                ..Snapshot::default()
-            });
-        snapshot.details["client_window"]["ready"] = json!((self.window_ready)());
-        Ok(snapshot)
+        let visible = frame.notice.filter(|_| self.consumed_notice.is_none());
+        if self.notice.as_ref().map(|(notice, _)| *notice) != visible {
+            self.notice = visible.map(|notice| (notice, self.node_id("confirm_key_notice")));
+        }
+        let modal = match frame.modal {
+            Some(false) => None,
+            Some(true) => Some("s5a3_blocking_ui"),
+            None => Some("unknown"),
+        };
+        details["control_epoch"] = json!(self.epoch);
+        details["character_roster_ready"] = json!(frame.roster_ready);
+        details["character_entry_unconfirmed"] = json!(self.entry_unknown);
+        details["key_notice_confirmation"] = json!(self.notice.as_ref().map(|(_, id)| id));
+        let mut state = json!({
+            "scene":self.scene.name(),"character":self.actor.as_ref().map(|actor|&actor.name),
+            "position":null,"currentAction":null,"windows":[],"modal":modal
+        });
+        state["details"] = details;
+        Ok(state)
     }
 
     fn tree(&mut self, parent: Option<&str>) -> DriverResult<Vec<UiNode>> {
-        if self.native.is_none() {
-            return Err(DriverError::new("unsupported", NATIVE_UI_UNAVAILABLE));
-        }
         if let Some(id) = parent {
             self.ui_read(id)?;
             return Ok(Vec::new());
         }
-        Ok(self.inventory_node().into_iter().collect())
+        Ok(self.inventory_root()?.into_iter().collect())
+    }
+
+    fn ui_read_capabilities(&self) -> &'static [UiReadCapability] {
+        if self.native.is_none() {
+            return &[];
+        }
+        &[UiReadCapability {
+            role: "window",
+            fields: &["node.visible", "node.hasChildren"],
+        }]
     }
 
     fn ui_read(&mut self, node_id: &str) -> DriverResult<UiContent> {
-        if let Some(node) = self.inventory_node().filter(|node| node.id == node_id) {
-            return Ok(UiContent {
-                node,
-                ..UiContent::default()
-            });
-        }
-        Err(DriverError::new(
-            "stale_node",
-            "The S5A3 inventory window is unavailable",
-        ))
+        let node = self
+            .inventory_root()?
+            .filter(|node| node.id == node_id)
+            .ok_or_else(|| {
+                DriverError::new("stale_node", "The S5A3 inventory root is not current")
+            })?;
+        Ok(UiContent {
+            node,
+            fields: ["value", "checked", "range", "panel", "slot"]
+                .into_iter()
+                .map(|k| (k.to_owned(), Value::Null))
+                .collect(),
+        })
     }
 
-    fn act(&mut self, action: Action) -> DriverResult<ActionOutcome> {
-        match action {
-            Action::Close => (self.close)(),
-            Action::SetPanelOpen {
-                panel: Panel::Inventory,
-                open,
-            } => {
-                let ui = self
-                    .native
-                    .as_ref()
-                    .ok_or_else(|| DriverError::new("unsupported", NATIVE_UI_UNAVAILABLE))?;
-                (ui.set_inventory)(open)
-            }
-            Action::SelectCharacter { name } => {
-                let ui = self
-                    .native
-                    .as_ref()
-                    .ok_or_else(|| DriverError::new("unsupported", NATIVE_UI_UNAVAILABLE))?;
-                (ui.select_character)(name)
-            }
-            Action::Click { node } if node == key_notice_ref() => {
-                let ui = self
-                    .native
-                    .as_ref()
-                    .ok_or_else(|| DriverError::new("unsupported", NATIVE_UI_UNAVAILABLE))?;
-                (ui.confirm_notice)()
-            }
-            _ => Err(DriverError::new("unsupported", NATIVE_UI_UNAVAILABLE)),
-        }
+    fn guard_queued_actions(&self) -> bool {
+        true
     }
 
-    fn extension(&mut self, name: &str, params: Value) -> DriverResult<Value> {
-        if !params.as_object().is_some_and(|object| object.is_empty()) {
+    fn control_scope(&self, snapshot: &Value) -> Value {
+        let details = &snapshot["details"];
+        json!([
+            snapshot["scene"],
+            snapshot["character"],
+            snapshot["modal"],
+            details["control_epoch"],
+            details["client_window"]["ready"],
+            details["character_roster_ready"],
+            details["key_notice_confirmation"]
+        ])
+    }
+
+    fn action_ready(&self) -> DriverResult<()> {
+        if self.closing {
             return Err(DriverError::new(
-                "invalid_params",
-                "Expected an empty object",
+                "CLIENT_CLOSING",
+                "The client is already closing",
             ));
         }
-        match name {
-            INVENTORY_STATE => Ok(self.inventory_view()),
-            CHARACTER_ROSTER => {
-                let ui = self
-                    .native
-                    .as_ref()
-                    .ok_or_else(|| DriverError::new("unsupported", NATIVE_UI_UNAVAILABLE))?;
-                let rows: Vec<_> = (ui.roster)()?
-                    .into_iter()
-                    .enumerate()
-                    .map(|(slot, name)| json!({"slot":slot,"name":name}))
-                    .collect();
-                Ok(json!({"characters":rows}))
-            }
-            _ => Err(DriverError::new("unsupported", "Unknown S5A3 native read")),
+        if self.panel.is_some() {
+            return Err(DriverError::new(
+                "ACTION_BUSY",
+                "A S5A3 inventory action is running",
+            ));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU8, Ordering};
-
-    #[test]
-    fn missing_native_binding_yields_unknown_and_refuses_dispatch() {
-        let mut driver = S5a3Driver::new(
-            || {
-                Ok(ActionOutcome {
-                    status: driver_dnf::ActionPhase::Dispatched,
-                    detail: json!({"message":"WM_CLOSE"}),
-                })
-            },
-            || Some(false),
-            None,
-        );
-        assert_eq!(
-            driver.action_capabilities()[0].evidence,
-            ActionEvidence::DispatchOnly
-        );
-        assert_eq!(
-            driver.info().capabilities,
-            ["act.close", "state.client_window.ready"]
-        );
-        assert_eq!(
-            driver.act(Action::Close).unwrap().status,
-            driver_dnf::ActionPhase::Dispatched
-        );
-        assert_eq!(
-            driver.extension(INVENTORY_STATE, json!({})).unwrap(),
-            json!({"open":null,"windowRef":null})
-        );
-        assert_eq!(
-            driver
-                .act(Action::SetPanelOpen {
-                    panel: Panel::Inventory,
-                    open: true
-                })
-                .unwrap_err()
-                .code,
-            "unsupported"
-        );
+        if self.unconfirmed.is_some() {
+            return Err(DriverError::new(
+                "OUTCOME_UNKNOWN",
+                "Read back the pending S5A3 inventory change first",
+            ));
+        }
+        (self.write_ready)()
     }
 
-    #[test]
-    fn window_readiness_distinguishes_absent_and_unverified() {
-        let mut driver = S5a3Driver::new(
-            || panic!("state must not dispatch close"),
-            || Some(false),
-            None,
-        );
-        assert_eq!(
-            driver.state().unwrap().details["client_window"]["ready"],
-            false
-        );
-        driver.window_ready = || Some(true);
-        assert_eq!(
-            driver.state().unwrap().details["client_window"]["ready"],
-            true
-        );
-        driver.window_ready = || None;
-        assert_eq!(
-            driver.state().unwrap().details["client_window"]["ready"],
-            Value::Null
-        );
+    fn close_action(&self) -> Option<(&'static str, &'static str)> {
+        Some((CLOSE, "1.0"))
+    }
+    fn set_action_waker(&mut self, wake: ActionWaker) {
+        self.wake = Some(wake)
     }
 
-    #[test]
-    fn inventory_read_keeps_unknown_distinct_from_a_closed_window() {
-        static SAMPLE: AtomicU8 = AtomicU8::new(0);
-        let native = NativeUi {
-            snapshot: || unreachable!(),
-            inventory: || {
-                Ok(match SAMPLE.load(Ordering::Relaxed) {
-                    0 => Some(Inventory::Closed),
-                    1 => Some(Inventory::Open(42)),
-                    _ => None,
-                })
-            },
-            set_inventory: |_| unreachable!(),
-            roster: || unreachable!(),
-            select_character: |_| unreachable!(),
-            confirm_notice: || unreachable!(),
-        };
-        let mut driver = S5a3Driver::new(|| unreachable!(), || Some(true), Some(native));
-        assert_eq!(
-            driver.inventory_view(),
-            json!({"open":false,"windowRef":null})
-        );
-        SAMPLE.store(1, Ordering::Relaxed);
-        let first = driver.inventory_view();
-        assert_eq!(first["open"], true);
-        assert_eq!(driver.inventory_view(), first);
-        SAMPLE.store(2, Ordering::Relaxed);
-        assert_eq!(
-            driver.inventory_view(),
-            json!({"open":null,"windowRef":null})
-        );
-        SAMPLE.store(1, Ordering::Relaxed);
-        assert_ne!(driver.inventory_view()["windowRef"], first["windowRef"]);
+    // The base object only owns observation and lifecycle. The registry owns every write.
+    fn validate_action(&self, _: &Value, _: ApiVersion) -> DriverResult<()> {
+        Err(DriverError::new("unsupported", "Use a bound S5A3 action"))
+    }
+    fn act(&mut self, _: Value) -> DriverResult<ActionOutcome> {
+        Err(DriverError::new("unsupported", "Use a bound S5A3 action"))
     }
 }

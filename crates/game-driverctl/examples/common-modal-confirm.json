@@ -5,7 +5,7 @@
     {"method":"wait","params":{"kinds":["ui.modal_opened"],"cursor":{"$ref":"beforeModal"},"timeoutMs":120000},"capture":{"modal":"/event/data/nodeId","openedAt":"/event/eventSeq"}},
     {"method":"ui.read","params":{"nodeId":{"$ref":"modal"}},"assert":[{"path":"/node/text","equals":{"$ref":"title"}},{"path":"/node/visible","equals":true}]},
     {"method":"ui.find","params":{"parent":{"$ref":"modal"},"name":{"$ref":"button"},"role":"button","visible":true},"capture":{"confirm":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"click","node":{"$ref":"confirm"}}}},
+    {"method":"biz","params":["act","ui.click",{"node":{"$ref":"confirm"}},"--contract-version","1.0"]},
     {"method":"wait","params":{"kinds":["ui.modal_closed"],"data":{"nodeId":{"$ref":"modal"}},"cursor":{"$ref":"openedAt"},"timeoutMs":10000}},
     {"method":"state","assert":[{"path":"/snapshot/modal","equals":null}]}
   ]

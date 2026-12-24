@@ -1,5 +1,5 @@
 use crate::native::{image, pointer, read};
-use driver_dnf::{ActionOutcome, ActionPhase, DriverError, DriverResult, UiNode};
+use dnf_native::{ActionOutcome, ActionPhase, DriverError, DriverResult, UiNode};
 use serde_json::json;
 use std::cmp::Ordering;
 
@@ -223,7 +223,11 @@ pub(crate) fn tree(epoch: u64, parent: Option<&str>, destination: Destination) -
             control_name: Some(control.into()),
             text: Some(label.into()),
             visible: Some(true),
-            actions: vec!["click".into()],
+            actions: vec![match destination {
+                Destination::CharacterSelect => "dnf.character.return_to_roster",
+                Destination::Town => "dnf.ui.return_to_town",
+            }
+            .into()],
             ..UiNode::default()
         }]),
         Some(id) if id == destination.button_id(epoch) => Ok(Vec::new()),

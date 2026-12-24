@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "automation-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -12,10 +12,9 @@ dependencies = [
 
 [[package]]
 name = "automation-runtime"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "driver-api",
- "driver-dnf",
  "serde",
  "serde_json",
  "tokio",
@@ -47,8 +46,56 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "client-log-watch"
+version = "2.0.0"
+dependencies = [
+ "driver-api",
+ "windows-sys",
+]
+
+[[package]]
+name = "dnf-actor-sample"
+version = "2.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "dnf-input"
+version = "2.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "dnf-native"
+version = "2.0.0"
+dependencies = [
+ "client-log-watch",
+ "driver-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dnf-skill"
+version = "2.0.0"
+dependencies = [
+ "driver-api",
+ "driver-dnf-core",
+ "serde_json",
+]
+
+[[package]]
+name = "dnf-views"
+version = "2.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "driver-api"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "automation-core",
  "serde",
@@ -56,20 +103,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "driver-dnf"
-version = "1.0.0"
+name = "driver-contract"
+version = "2.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "driver-dnf-core"
+version = "2.0.0"
 dependencies = [
  "driver-api",
+ "driver-contract",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "driver-mock"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "automation-runtime",
- "driver-dnf",
+ "dnf-native",
+ "driver-api",
+ "driver-dnf-core",
  "serde",
  "serde_json",
  "uuid",
@@ -77,10 +134,12 @@ dependencies = [
 
 [[package]]
 name = "driver-s5a3"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "automation-runtime",
- "driver-dnf",
+ "dnf-views",
+ "driver-api",
+ "driver-dnf-core",
  "quiet-audio",
  "quiet-launch",
  "serde_json",
@@ -89,10 +148,16 @@ dependencies = [
 
 [[package]]
 name = "driver-s9a5"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "automation-runtime",
- "driver-dnf",
+ "dnf-actor-sample",
+ "dnf-input",
+ "dnf-native",
+ "dnf-skill",
+ "dnf-views",
+ "driver-api",
+ "driver-dnf-core",
  "quiet-audio",
  "quiet-launch",
  "serde",
@@ -102,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "driver-signal-garden"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "automation-runtime",
  "driver-api",
@@ -147,10 +212,11 @@ dependencies = [
 
 [[package]]
 name = "game-driverctl"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "automation-core",
  "driver-api",
+ "driver-contract",
  "quiet-launch",
  "serde",
  "serde_json",
@@ -259,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "quiet-audio"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde_json",
  "windows",
@@ -268,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "quiet-launch"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "windows-sys",

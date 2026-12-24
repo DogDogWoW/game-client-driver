@@ -1,17 +1,11 @@
 use crate::{
     game_menu::{active_popup, popup_binding, popup_range},
     native::{pointer, read},
-    roster::Binding,
+    roster::{reference, Binding},
     window_thread,
 };
-use driver_dnf::{ApiVersion, DriverError, DriverResult, Extension};
-use serde::Deserialize;
-use serde_json::{Value, json};
-
-pub(crate) const READ: &str = "s9a5.quest_dialogue";
-pub(crate) const CLICK: &str = "s9a5.click_quest_dialogue";
-pub(crate) const BOOK: &str = "s9a5.quest_book";
-pub(crate) const CLICK_BOOK: &str = "s9a5.click_quest_book";
+use driver_api::{DriverError, DriverResult};
+use serde_json::{json, Value};
 
 const DIALOGUE: usize = 1003;
 const DIALOGUE_TABLE: usize = 0x9AA_A1E8;
@@ -29,27 +23,10 @@ const BOOK_BUTTON_TABLE: usize = 0x9B4_BEB8;
 const SELECT_BOOK_TAB: usize = 0xF5_E440;
 const BOOK_TAB_CALLBACK: usize = 0xF5_5F80;
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Button {
+#[derive(Clone, Copy)]
+pub(crate) enum Decision {
     Accept,
     Complete,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Click {
-    quest_id: u16,
-    button: Button,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BookRequest {
-    #[serde(default)]
-    open: bool,
-    select_quest_id: Option<u16>,
-    select_tab: Option<u8>,
 }
 
 struct Dialogue {
@@ -61,39 +38,24 @@ struct Dialogue {
 }
 
 impl Dialogue {
-    fn snapshot(&self) -> Value {
-        json!({"questId":self.quest_id,"mode":self.mode,"accept":self.accept.is_some(),
-            "complete":self.complete.is_some()})
+    fn window_ref(&self, epoch: u64) -> String {
+        reference(
+            "dialogue",
+            epoch,
+            (
+                self.address,
+                self.quest_id,
+                self.mode,
+                self.accept,
+                self.complete,
+            ),
+        )
     }
-}
 
-pub(crate) fn extensions() -> [Extension; 4] {
-    let click = |name: &str| Extension {
-        name: name.into(),
-        version: ApiVersion::V1,
-        params: json!({"type":"object","additionalProperties":false,"required":["questId","button"],
-            "properties":{"questId":{"type":"integer","minimum":1,"maximum":65535},
-                "button":{"enum":["accept","complete"]}}}),
-        result: json!({"type":"object","required":["questId","status"]}),
-    };
-    [
-        Extension {
-            name: READ.into(),
-            version: ApiVersion::V1,
-            params: json!({"type":"object","additionalProperties":false}),
-            result: json!({"type":"object","required":["dialogues"]}),
-        },
-        click(CLICK),
-        Extension {
-            name: BOOK.into(),
-            version: ApiVersion::V1,
-            params: json!({"type":"object","additionalProperties":false,"properties":{
-                "open":{"type":"boolean"},"selectQuestId":{"type":"integer","minimum":1,"maximum":65535},
-                "selectTab":{"type":"integer","minimum":0,"maximum":5}}}),
-            result: json!({"type":"object","required":["open","selectedQuestId","visibleQuestIds","activeTab","visibleTabs"]}),
-        },
-        click(CLICK_BOOK),
-    ]
+    fn snapshot(&self, epoch: u64) -> Value {
+        json!({"questId":self.quest_id,"mode":self.mode,"windowRef":self.window_ref(epoch),
+            "canAccept":self.accept.is_some(),"canComplete":self.complete.is_some()})
+    }
 }
 
 fn layout() -> Option<usize> {
@@ -112,10 +74,6 @@ pub(crate) fn supported() -> bool {
 
 fn not_loaded() -> DriverError {
     DriverError::new("not_loaded", "The native S9A5 quest dialogue is unavailable")
-}
-
-fn invalid() -> DriverError {
-    DriverError::new("invalid_params", "Invalid S9A5 quest dialogue parameters")
 }
 
 fn u32_at(address: usize) -> Option<u32> {
@@ -210,6 +168,15 @@ fn feed_control_event(slot: usize, control: u32, callback: impl FnOnce()) -> Dri
     unsafe { state.write(control) };
     callback();
     unsafe { state.write(previous) };
+    check_restored(previous, u32_at(slot))
+}
+
+fn check_restored(previous: u32, restored: Option<u32>) -> DriverResult<()> {
+    if restored != Some(previous) {
+        return Err(crate::modules::unknown(
+            "The quest control was dispatched but restoration was not confirmed",
+        ));
+    }
     Ok(())
 }
 
@@ -245,11 +212,11 @@ fn book_tabs(base: usize, book: usize) -> Option<Vec<u8>> {
     )
 }
 
-fn book_button(base: usize, book: usize, button: Button) -> Option<u32> {
+fn book_button(base: usize, book: usize, button: Decision) -> Option<u32> {
     let slot = book
         + match button {
-            Button::Accept => 0x2608,
-            Button::Complete => 0x2618,
+            Decision::Accept => 0x2608,
+            Decision::Complete => 0x2618,
         };
     let widget = pointer(slot)?;
     let owner = pointer(slot + 8)?;
@@ -259,18 +226,18 @@ fn book_button(base: usize, book: usize, button: Button) -> Option<u32> {
     visible_control_id(widget)
 }
 
-fn click_book(base: usize, click: Click) -> DriverResult<Value> {
+fn click_book(base: usize, book: usize, quest: u16, decision: Decision) -> DriverResult<Value> {
     let stale = || {
         DriverError::new(
             "stale_context",
             "The expected S9A5 quest book button is not active",
         )
     };
-    let book = active_book(base)
-        .filter(|&book| quest_id(book + 0x848) == Some(click.quest_id))
-        .ok_or_else(stale)?;
-    let id = book_button(base, book, click.button).ok_or_else(stale)?;
-    if matches!(click.button, Button::Complete) {
+    if quest_id(book + 0x848) != Some(quest) {
+        return Err(stale());
+    }
+    let id = book_button(base, book, decision).ok_or_else(stale)?;
+    if matches!(decision, Decision::Complete) {
         if read(base + COMPLETE_BOOK_QUEST)
             != Some(*b"\x48\x8b\xc4\x55\x48\x8b\xec\x48\x83\xec\x70")
             || read(base + 0xF5_7B63) != Some(*b"\x49\x8b\xcc\xe8\xf5\x74\xff\xff")
@@ -281,7 +248,7 @@ fn click_book(base: usize, click: Click) -> DriverResult<Value> {
         let complete: unsafe extern "system" fn(usize) =
             unsafe { std::mem::transmute(base + COMPLETE_BOOK_QUEST) };
         unsafe { complete(book) };
-        return Ok(json!({"questId":click.quest_id,"status":"dispatched"}));
+        return Ok(json!({"questId":quest,"dispatched":true}));
     }
     let listener = book + 0x4e8;
     if pointer(listener) != Some(base + BOOK_LISTENER_TABLE)
@@ -295,10 +262,13 @@ fn click_book(base: usize, click: Click) -> DriverResult<Value> {
         unsafe { std::mem::transmute(base + BOOK_LISTENER) };
     // The book's listener resolves this real widget and runs the current quest's normal action.
     unsafe { dispatch(listener, id, 13, 0, 0) };
-    Ok(json!({"questId":click.quest_id,"status":"dispatched"}))
+    Ok(json!({"questId":quest,"dispatched":true}))
 }
 
-fn quest_book(base: usize, request: BookRequest) -> DriverResult<Value> {
+fn book_base(binding: Binding) -> DriverResult<usize> {
+    let base = layout()
+        .filter(|_| binding.scene() == Some("town"))
+        .ok_or_else(not_loaded)?;
     if read(base + OPEN_BOOK) != Some(*b"\x48\x89\x5c\x24\x08\x57\x48\x83\xec\x20\x48\x63\xfa")
         || read(base + UPDATE_BOOK_LIST)
             != Some(*b"\x48\x89\x5c\x24\x10\x48\x89\x74\x24\x18\x48\x89\x7c\x24\x20")
@@ -308,151 +278,294 @@ fn quest_book(base: usize, request: BookRequest) -> DriverResult<Value> {
     {
         return Err(not_loaded());
     }
-    let active = || active_book(base);
-    if request.open && active().is_none() {
+    Ok(base)
+}
+
+fn unique_row(rows: &[BookRow], id: u16) -> Option<&BookRow> {
+    let mut matching = rows.iter().filter(|row| row.id == id);
+    // The same object can occur under several chapter headings.
+    matching
+        .next()
+        .filter(|first| matching.all(|row| row.quest == first.quest))
+}
+
+fn book_ref(book: usize, epoch: u64) -> String {
+    reference(
+        "book",
+        epoch,
+        (book, u32_at(book + 0x7d0), pointer(book + 0x848)),
+    )
+}
+
+fn book_snapshot(base: usize, epoch: u64) -> DriverResult<Value> {
+    let (first, end) = popup_range(base, BOOK_POPUP).ok_or_else(not_loaded)?;
+    if first == end {
+        return Ok(json!({"open":false,"windowRef":null}));
+    }
+    let book = active_book(base).ok_or_else(not_loaded)?;
+    let ids = book_rows(base, book).map(|(_, rows)| {
+        let mut ids = Vec::new();
+        for row in rows {
+            if !ids.contains(&row.id) {
+                ids.push(row.id);
+            }
+        }
+        ids
+    });
+    let selected = quest_id(book + 0x848);
+    let mut value = json!({
+        "open":true,"windowRef":book_ref(book,epoch),
+        "selectedQuestId":selected,"questIds":ids,"visibleTabs":book_tabs(base,book),
+        "canAccept":selected.is_some() && book_button(base,book,Decision::Accept).is_some(),
+        "canComplete":selected.is_some() && book_button(base,book,Decision::Complete).is_some()
+    });
+    if let Some(page) = u32_at(book + 0x7d0).filter(|v| *v < 6) {
+        value["page"] = json!(page);
+    }
+    Ok(value)
+}
+
+pub(crate) fn book(binding: Binding, epoch: u64) -> DriverResult<Value> {
+    window_thread::call(move || book_snapshot(book_base(binding)?, epoch))
+}
+
+fn after_dispatch(verified: bool) -> DriverResult<Value> {
+    if !verified {
+        return Err(DriverError::new(
+            "OUTCOME_UNKNOWN",
+            "Quest book control was invoked but the new selection is unconfirmed",
+        ));
+    }
+    Ok(json!({"dispatched":true}))
+}
+
+pub(crate) fn open(binding: Binding) -> DriverResult<Value> {
+    window_thread::call(move || {
+        let base = book_base(binding)?;
+        let (first, end) = popup_range(base, BOOK_POPUP).ok_or_else(not_loaded)?;
+        if first != end {
+            active_book(base).ok_or_else(not_loaded)?;
+            return Ok(json!({"dispatched":false,"alreadyOpen":true}));
+        }
         let manager = pointer(base + 0xC5B_7D70).ok_or_else(not_loaded)?;
         let show: unsafe extern "system" fn(usize, u32) -> usize =
             unsafe { std::mem::transmute(base + OPEN_BOOK) };
-        // Ordinary quest book activation uses the native popup wrapper and its own creation parameters.
         unsafe { show(manager, 0) };
-    }
-    if let Some(tab) = request.select_tab {
-        let book = active()
-            .filter(|&book| book_tabs(base, book).is_some_and(|tabs| tabs.contains(&tab)))
-            .ok_or_else(|| {
-                DriverError::new(
-                    "stale_context",
-                    "The requested S9A5 quest book tab is not visible",
-                )
-            })?;
-        if u32_at(book + 0x7d0) != Some(u32::from(tab)) {
-            let select: unsafe extern "system" fn(usize, u32) =
-                unsafe { std::mem::transmute(base + SELECT_BOOK_TAB) };
-            unsafe { select(book, u32::from(tab)) };
+        after_dispatch(active_book(base).is_some())
+    })
+}
+
+fn with_book(
+    binding: Binding,
+    epoch: u64,
+    expected: String,
+    write: impl FnOnce(usize, usize) -> DriverResult<Value> + Send + 'static,
+) -> DriverResult<Value> {
+    window_thread::call(move || {
+        let base = book_base(binding)?;
+        let book = active_book(base)
+            .filter(|&book| book_ref(book, epoch) == expected)
+            .ok_or_else(|| DriverError::new("stale_context", "The quest book changed"))?;
+        write(base, book)
+    })
+}
+
+pub(crate) fn select_page(
+    binding: Binding,
+    epoch: u64,
+    expected: String,
+    page: u8,
+    tab: u8,
+) -> DriverResult<Value> {
+    with_book(binding, epoch, expected, move |base, book| {
+        if u32_at(book + 0x7d0) != Some(u32::from(page))
+            || !book_tabs(base, book).is_some_and(|tabs| tabs.contains(&tab))
+        {
+            return Err(DriverError::new(
+                "stale_context",
+                "The requested page is not visible on the current book",
+            ));
         }
-    }
-    if let Some(id) = request.select_quest_id {
+        if tab == page {
+            return Ok(json!({"dispatched":false,"alreadySelected":true}));
+        }
+        let select: unsafe extern "system" fn(usize, u32) =
+            unsafe { std::mem::transmute(base + SELECT_BOOK_TAB) };
+        unsafe { select(book, u32::from(tab)) };
+        after_dispatch(
+            active_book(base) == Some(book) && u32_at(book + 0x7d0) == Some(u32::from(tab)),
+        )
+    })
+}
+
+pub(crate) fn select(
+    binding: Binding,
+    epoch: u64,
+    expected: String,
+    page: u8,
+    id: u16,
+) -> DriverResult<Value> {
+    with_book(binding, epoch, expected, move |base, book| {
+        if u32_at(book + 0x7d0) != Some(u32::from(page)) {
+            return Err(DriverError::new(
+                "stale_context",
+                "The quest book page changed",
+            ));
+        }
         let stale = || {
             DriverError::new(
                 "stale_context",
                 "The requested S9A5 quest is not a unique visible quest in the quest book",
             )
         };
-        let (list, rows) = active()
-            .and_then(|book| book_rows(base, book))
-            .ok_or_else(stale)?;
-        let mut matching = rows.iter().filter(|row| row.id == id);
-        // One quest can appear under several visible chapter headings.
-        let row = matching
-            .next()
-            .filter(|first| matching.all(|row| row.quest == first.quest))
-            .ok_or_else(stale)?;
+        let (list, rows) = book_rows(base, book).ok_or_else(stale)?;
+        let row = unique_row(&rows, id).ok_or_else(stale)?;
         let update: unsafe extern "system" fn(usize) =
             unsafe { std::mem::transmute(base + UPDATE_BOOK_LIST) };
         feed_control_event(base + CONTROL_PRESSED, row.control, || unsafe {
             update(list)
         })?;
-    }
-    let book = active();
-    let rows = book
-        .and_then(|address| book_rows(base, address))
-        .map_or_else(Vec::new, |(_, rows)| {
-            let mut ids = Vec::new();
-            for row in rows {
-                if !ids.contains(&row.id) {
-                    ids.push(row.id);
-                }
-            }
-            ids
-        });
-    let selected = book.and_then(|address| quest_id(address + 0x848));
-    let tab = book
-        .and_then(|address| u32_at(address + 0x7d0))
-        .filter(|&tab| tab < 6);
-    let tabs = book
-        .and_then(|address| book_tabs(base, address))
-        .unwrap_or_default();
-    let active_button = |button| {
-        selected.is_some()
-            && book
-                .and_then(|address| book_button(base, address, button))
-                .is_some()
-    };
-    Ok(
-        json!({"open":book.is_some(),"selectedQuestId":selected,"visibleQuestIds":rows,
-        "activeTab":tab,"visibleTabs":tabs,"accept":active_button(Button::Accept),"complete":active_button(Button::Complete)}),
-    )
+        after_dispatch(active_book(base) == Some(book) && quest_id(book + 0x848) == Some(id))
+    })
 }
 
-pub(crate) fn invoke(name: &str, binding: Binding, args: Value) -> DriverResult<Value> {
-    if name == CLICK_BOOK {
-        let click: Click = serde_json::from_value(args).map_err(|_| invalid())?;
-        return window_thread::call(move || {
-            let base = layout()
-                .filter(|_| binding.scene() == Some("town"))
-                .ok_or_else(not_loaded)?;
-            click_book(base, click)
-        });
-    }
-    if name == BOOK {
-        let request: BookRequest = serde_json::from_value(args).map_err(|_| invalid())?;
-        if request.select_quest_id == Some(0)
-            || request.select_tab.is_some_and(|tab| tab > 5)
-            || (request.select_tab.is_some() && request.select_quest_id.is_some())
-        {
-            return Err(invalid());
-        }
-        return window_thread::call(move || {
-            let base = layout()
-                .filter(|_| binding.scene() == Some("town"))
-                .ok_or_else(not_loaded)?;
-            quest_book(base, request)
-        });
-    }
-    let click = match name {
-        READ if args.as_object().is_some_and(|fields| fields.is_empty()) => None,
-        CLICK => Some(serde_json::from_value::<Click>(args).map_err(|_| invalid())?),
-        _ => return Err(invalid()),
-    };
+pub(crate) fn submit_book(
+    binding: Binding,
+    epoch: u64,
+    expected: String,
+    id: u16,
+    decision: Decision,
+) -> DriverResult<Value> {
+    with_book(binding, epoch, expected, move |base, book| {
+        click_book(base, book, id, decision)
+    })
+}
+
+fn dialogue_base(binding: Binding) -> DriverResult<usize> {
+    layout()
+        .filter(|_| matches!(binding.scene(), Some("town" | "dungeon_loading")))
+        .ok_or_else(not_loaded)
+}
+
+pub(crate) fn dialogue(binding: Binding, epoch: u64) -> DriverResult<Value> {
     window_thread::call(move || {
-        let base = layout()
-            .filter(|_| matches!(binding.scene(), Some("town" | "dungeon_loading")))
-            .ok_or_else(not_loaded)?;
-        let observed = dialogues(base).ok_or_else(not_loaded)?;
-        let Some(click) = click else {
-            return Ok(
-                json!({"dialogues": observed.iter().map(Dialogue::snapshot).collect::<Vec<_>>() }),
-            );
+        let rows = dialogues(dialogue_base(binding)?).ok_or_else(not_loaded)?;
+        let entries = rows
+            .iter()
+            .map(|row| row.snapshot(epoch))
+            .collect::<Vec<_>>();
+        let mut value = if entries.len() == 1 {
+            entries[0].clone()
+        } else {
+            json!({})
         };
-        let stale = || {
+        value["open"] = json!(!entries.is_empty());
+        value["dialogues"] = Value::Array(entries);
+        Ok(value)
+    })
+}
+
+fn unique_dialogue(
+    rows: &[Dialogue],
+    epoch: u64,
+    expected: &str,
+    id: u16,
+    decision: Decision,
+) -> DriverResult<(usize, u32)> {
+    let mut matching = rows.iter().filter_map(|dialogue| {
+        if dialogue.quest_id != Some(id) {
+            return None;
+        }
+        let control = match decision {
+            Decision::Accept => dialogue.accept,
+            Decision::Complete => dialogue.complete,
+        }?;
+        Some((dialogue, control))
+    });
+    matching
+        .next()
+        .filter(|(dialogue, _)| matching.next().is_none() && dialogue.window_ref(epoch) == expected)
+        .map(|(dialogue, control)| (dialogue.address, control))
+        .ok_or_else(|| {
             DriverError::new(
                 "stale_context",
-                "The expected S9A5 quest dialogue button is not active",
+                "The expected quest dialogue is absent, stale or ambiguous",
             )
-        };
-        let mut matching = observed.iter().filter_map(|dialogue| {
-            if dialogue.quest_id != Some(click.quest_id) {
-                return None;
-            }
-            let control = match click.button {
-                Button::Accept => dialogue.accept,
-                Button::Complete => dialogue.complete,
-            }?;
-            Some((dialogue.address, control))
-        });
-        let (address, control) = matching
-            .next()
-            .filter(|_| matching.next().is_none())
-            .ok_or_else(stale)?;
-        let slot = match click.button {
-            // A displayed dialogue consumes its accept button on the native pressed event.
-            Button::Accept if read(address + 0xb7e) == Some([1]) => CONTROL_PRESSED,
+        })
+}
+
+pub(crate) fn submit_dialogue(
+    binding: Binding,
+    epoch: u64,
+    expected: String,
+    id: u16,
+    decision: Decision,
+) -> DriverResult<Value> {
+    window_thread::call(move || {
+        let base = dialogue_base(binding)?;
+        let rows = dialogues(base).ok_or_else(not_loaded)?;
+        let (address, control) = unique_dialogue(&rows, epoch, &expected, id, decision)?;
+        let slot = match decision {
+            Decision::Accept if read(address + 0xb7e) == Some([1]) => CONTROL_PRESSED,
             _ => CONTROL_CLICKED,
         };
         let update: unsafe extern "system" fn(usize) =
             unsafe { std::mem::transmute(base + UPDATE) };
-        // Feed the visible widget's ID to this popup instance and let the game handle the action.
         feed_control_event(base + slot, control, || unsafe { update(address) })?;
-        Ok(json!({"questId":click.quest_id,"status":"dispatched"}))
+        Ok(json!({"questId":id,"dispatched":true}))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn s9a5_quest_button_restores_once_and_lost_readback_is_unknown() {
+        let mut control = 19u32;
+        let address = std::ptr::addr_of_mut!(control) as usize;
+        let mut seen = Vec::new();
+        feed_control_event(address, 8, || seen.push(u32_at(address))).unwrap();
+        assert_eq!(seen, vec![Some(8)]);
+        assert_eq!(control, 19);
+        for sample in [None, Some(8)] {
+            assert_eq!(
+                check_restored(19, sample).unwrap_err().code,
+                "OUTCOME_UNKNOWN"
+            );
+        }
+    }
+
+    #[test]
+    fn s9a5_book_checks_object_identity_and_post_dispatch_evidence() {
+        let row = |quest| BookRow {
+            id: 8,
+            quest,
+            control: 5,
+        };
+        assert!(unique_row(&[row(1), row(1)], 8).is_some());
+        assert!(unique_row(&[row(1), row(2)], 8).is_none());
+        assert!(unique_row(&[row(1)], 9).is_none());
+        assert_eq!(after_dispatch(false).unwrap_err().code, "OUTCOME_UNKNOWN");
+        assert_eq!(after_dispatch(true).unwrap()["dispatched"], true);
+    }
+
+    #[test]
+    fn s9a5_dialogue_refuses_ambiguous_changed_or_missing_controls() {
+        let row = |address| Dialogue {
+            address,
+            quest_id: Some(8),
+            mode: 2,
+            accept: Some(9),
+            complete: None,
+        };
+        let expected = row(1).window_ref(7);
+        assert_eq!(
+            unique_dialogue(&[row(1)], 7, &expected, 8, Decision::Accept).unwrap(),
+            (1, 9)
+        );
+        assert!(unique_dialogue(&[row(1), row(2)], 7, &expected, 8, Decision::Accept).is_err());
+        assert!(unique_dialogue(&[row(1)], 8, &expected, 8, Decision::Accept).is_err());
+        assert!(unique_dialogue(&[row(1)], 7, &expected, 8, Decision::Complete).is_err());
+        assert!(unique_dialogue(&[row(1)], 7, &expected, 9, Decision::Accept).is_err());
+    }
 }

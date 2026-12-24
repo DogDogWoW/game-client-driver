@@ -6,7 +6,9 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-driver-dnf.workspace = true
+driver-api.workspace = true
+dnf-native.workspace = true
+driver-dnf-core.workspace = true
 uuid.workspace = true
 automation-runtime.workspace = true
 serde.workspace = true

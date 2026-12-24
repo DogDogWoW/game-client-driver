@@ -1,8 +1,8 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"panel.read","params":{"panel":"skillbar","slots":["0"],"fields":["skillId"]},"capture":{"originCursor":"/cursor","originSkillId":"/slots/0/skillId"}},
-    {"method":"act","params":{"action":{"kind":"cast_skill","skillId":{"$ref":"originSkillId"}}},"capture":{"originActionId":"/actionId"},"assert":[{"path":"/status","equals":"observed"}]},
+    {"method":"biz","params":["act","combat.cast_skill",{"skillId":{"$ref":"originSkillId"}},"--contract-version","1.0"],"capture":{"originActionId":"/receipt/actionId"},"assert":[{"path":"/phase","equals":"observed"}]},
     {"method":"wait","params":{"cursor":{"$ref":"originCursor"},"sequence":[{"kind":"skill.cast"},{"kind":"skill.cooldown_started"},{"kind":"skill.cooldown_ended","data":{"cooldownMs":0}}],"data":{"actionId":{"$ref":"originActionId"},"skillId":{"$ref":"originSkillId"}},"timeoutMs":4000},"assert":[{"path":"/matched","equals":true},{"path":"/events/2/data/cooldownMs","equals":0}]}
   ]
 }

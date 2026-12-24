@@ -10,6 +10,7 @@ use windows_sys::Win32::{
     System::Threading::{GetCurrentProcess, GetProcessTimes},
 };
 
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct ClientLog {
     reader: Option<BufReader<File>>,
     line: Vec<u8>,
@@ -40,6 +41,8 @@ struct LogState {
     load_acknowledged: bool,
     dungeon_entry: Option<(u32, Option<u32>)>,
     room_visit: u64,
+    dungeon_run: u64,
+    control_epoch: u64,
     room_loading: bool,
     room_move_failures: u64,
     popup_1817_open: Option<bool>,
@@ -145,6 +148,16 @@ impl ClientLog {
         }
     }
 
+    // A visit advances for each room. The run identity stays stable until re-entry.
+    pub(crate) fn dungeon_run(&self) -> Option<u64> {
+        self.state.dungeon_entry?;
+        (self.state.dungeon_run != 0).then_some(self.state.dungeon_run)
+    }
+
+    pub(crate) fn control_epoch(&self) -> u64 {
+        self.state.control_epoch
+    }
+
     pub(crate) fn room_visit(&self) -> Option<u64> {
         self.state.dungeon_entry?;
         (!self.state.room_loading).then_some(self.state.room_visit)
@@ -217,15 +230,43 @@ impl ClientLog {
             && self.state.settlement_receipts > marker
     }
 
+    pub(crate) fn modal(&self) -> &'static str {
+        if self.state.awakening_notice_open {
+            "awakening_notice"
+        } else if self.state.game_menu_open {
+            "game_menu"
+        } else if self.state.popup_1817_open == Some(true) {
+            "popup_1817"
+        } else if self.state.popup_2555_open == Some(true) {
+            "popup_2555"
+        } else if self
+            .state
+            .cinematic
+            .as_ref()
+            .is_some_and(|movie| movie.active || movie.dialogue_open)
+        {
+            "cinematic"
+        } else {
+            "unknown"
+        }
+    }
+
     pub(crate) fn room_input_blocked(&self) -> bool {
-        self.state.game_menu_open
-            || self.state.cinematic.as_ref().is_some_and(|movie| movie.active || movie.dialogue_open)
+        self.modal() != "unknown"
     }
 
     pub(crate) fn room_observer(&mut self) -> Option<Self> {
+        self.observer_from(current_log()?)
+    }
+
+    fn observer_from(&mut self, mut file: File) -> Option<Self> {
         let room_visit = self.room_visit()?;
-        let offset = self.reader.as_mut()?.stream_position().ok()?.checked_sub(self.line.len() as u64)?;
-        let mut file = current_log()?;
+        let offset = self
+            .reader
+            .as_mut()?
+            .stream_position()
+            .ok()?
+            .checked_sub(self.line.len() as u64)?;
         file.seek(SeekFrom::Start(offset)).ok()?;
         Some(Self {
             reader: Some(BufReader::new(file)),
@@ -234,8 +275,13 @@ impl ClientLog {
                 main_game: true,
                 dungeon_entry: self.state.dungeon_entry,
                 room_visit,
+                dungeon_run: self.state.dungeon_run,
+                control_epoch: self.state.control_epoch,
                 room_move_failures: self.state.room_move_failures,
                 game_menu_open: self.state.game_menu_open,
+                awakening_notice_open: self.state.awakening_notice_open,
+                popup_1817_open: self.state.popup_1817_open,
+                popup_2555_open: self.state.popup_2555_open,
                 seen_deaths: self.state.seen_deaths.clone(),
                 pending_death: self.state.pending_death,
                 death_reports: self.state.death_reports.clone(),
@@ -286,6 +332,7 @@ impl LogState {
         self.loading = false;
         self.training_return = TrainingReturn::None;
         self.room_visit += 1;
+        self.dungeon_run = self.room_visit;
     }
 
     fn record(&mut self, record: &str) {
@@ -295,6 +342,12 @@ impl LogState {
         let Some(message) = record.splitn(4, ']').nth(3).map(str::trim) else {
             return;
         };
+        // Open/close pairs can both occur between two runtime samples.
+        if message.starts_with("[ETC] Open IRDPopupWindow Type : ")
+            || message.starts_with("[ETC] Close IRDPopupWindow Type : ")
+        {
+            self.control_epoch += 1;
+        }
         match message {
             "[ETC] Open IRDPopupWindow Type : 2284" if self.main_game || self.character_select_entered => {
                 self.game_menu_epoch += 1;
@@ -316,7 +369,10 @@ impl LogState {
             }
             _ => {}
         }
-        if self.main_game && (self.record_cinematic(message) || self.record_skill(message)) {
+        if self.main_game && self.record_cinematic(message) {
+            return;
+        }
+        if self.main_game && self.record_skill(message) {
             return;
         }
         if self.main_game
@@ -340,11 +396,13 @@ impl LogState {
                 .then_some(SELECT_DUNGEON)
             });
         if message == "[ETC] CHANNEL INFORM>>>> CNSelectCharacterModule::onEnterModule() success" {
+            self.control_epoch += 1;
             self.character_select_entered = true;
         } else if let Some(next) = next_module {
             if next == SELECT_DUNGEON && self.loading && !self.main_game {
                 return;
             }
+            self.control_epoch += 1;
             self.main_game = next == "[MODULE_TYPE_MAIN_GAME(3)]";
             self.popup_1817_open = None;
             self.popup_2555_open = None;
@@ -566,7 +624,12 @@ impl LogState {
             "[ETC] Open IRDPopupWindow Type : 2555" => self.popup_2555_open = Some(true),
             "[ETC] Close IRDPopupWindow Type : 2555" => self.popup_2555_open = Some(false),
             "[ETC] cinematic end" => {
-                if let Some(movie) = self.cinematic.as_mut() {
+                if let Some(movie) = self
+                    .cinematic
+                    .as_mut()
+                    .filter(|movie| movie.active || movie.dialogue_open)
+                {
+                    self.control_epoch += 1;
                     movie.active = false;
                     movie.dialogue_open = false;
                 }
@@ -609,6 +672,7 @@ impl LogState {
                     return true;
                 }
                 // The playback loop can still identify a movie if its start record was dropped.
+                self.control_epoch += 1;
                 self.cinematic = Some(Cinematic {
                     id,
                     active: true,
@@ -703,6 +767,10 @@ impl MonsterDeath {
     }
 }
 
+fn log_name(pid: u32, high: u32, low: u32) -> String {
+    format!("client-{pid}-{high:08X}{low:08X}.log")
+}
+
 fn current_log() -> Option<File> {
     let mut created = FILETIME::default();
     let mut exited = FILETIME::default();
@@ -720,8 +788,7 @@ fn current_log() -> Option<File> {
     {
         return None;
     }
-    let name = format!(
-        "client-{}-{:08X}{:08X}.log",
+    let name = log_name(
         std::process::id(),
         created.dwHighDateTime,
         created.dwLowDateTime,
@@ -733,6 +800,69 @@ fn current_log() -> Option<File> {
 #[cfg(test)]
 mod tests {
     use super::{ClientLog, LogState};
+
+    #[test]
+    fn s9a5_log_budget_partial_record_and_observer_keep_independent_cursors() {
+        use std::{
+            fs::{File, OpenOptions},
+            io::{BufReader, Write},
+        };
+        assert_ne!(super::log_name(1, 2, 3), super::log_name(2, 2, 3));
+        assert_ne!(super::log_name(1, 2, 3), super::log_name(1, 2, 4));
+        let path = std::env::temp_dir().join(format!("s9a5-reader-{}.log", std::process::id()));
+        let mut output = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        for _ in 0..257 {
+            writeln!(output, "[x][x][x] [ETC] Open IRDPopupWindow Type : 1817").unwrap();
+        }
+        write!(output, "[x][x][x] [ETC] Close IRDPopupWindow Type : ").unwrap();
+        let mut source = room_log();
+        source.state.dungeon_run = 9;
+        source.reader = Some(BufReader::new(File::open(&path).unwrap()));
+        source.refresh();
+        assert_eq!(source.control_epoch(), 256);
+        source.refresh();
+        assert_eq!(source.control_epoch(), 257);
+        assert!(!source.line.is_empty());
+        let mut observer = source.observer_from(File::open(&path).unwrap()).unwrap();
+        assert_eq!(observer.dungeon_run(), Some(9));
+        assert_eq!(observer.room_visit(), source.room_visit());
+        assert!(observer.room_input_blocked());
+        writeln!(output, "1817").unwrap();
+        observer.refresh();
+        assert!(!observer.room_input_blocked());
+        assert!(source.room_input_blocked());
+        assert_eq!(source.control_epoch(), 257);
+        source.refresh();
+        assert!(!source.room_input_blocked());
+        assert_eq!(source.control_epoch(), 258);
+        assert_eq!(source.control_epoch(), observer.control_epoch());
+        assert!(source.line.is_empty());
+        drop((output, source, observer));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn s9a5_repeated_cinematic_samples_do_not_invalidate_queued_inputs() {
+        let mut log = room_log();
+        log_message(&mut log, "[ETC] cinematic start 12");
+        let epoch = log.control_epoch();
+        assert!(epoch > 0);
+        for _ in 0..3 {
+            log_message(
+                &mut log,
+                "[ETC] allSceneVector_ 1, currentSceneVector_ 1, lastCinematicIndex_ 12",
+            );
+        }
+        assert_eq!(log.control_epoch(), epoch);
+        log_message(&mut log, "[ETC] Open IRDPopupWindow Type : 1003");
+        assert_eq!(log.control_epoch(), epoch + 1);
+        log_message(&mut log, "[ETC] cinematic end");
+        assert_eq!(log.control_epoch(), epoch + 2);
+    }
 
     fn room_log() -> ClientLog {
         ClientLog {
@@ -945,6 +1075,38 @@ mod tests {
         log_message(&mut log, "[ETC] mapIndex : 10");
         log_message(&mut log, "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok");
         assert!(!log.room_settled_after(7, 3, 0));
+    }
+
+    #[test]
+    fn s9a5_reentry_separates_visit_run_and_control_epochs() {
+        let mut log = ClientLog {
+            reader: None,
+            line: Vec::new(),
+            state: LogState::default(),
+        };
+        log.state.main_game = true;
+        log.state.enter(71, Some(82));
+        let run = log.dungeon_run().unwrap();
+        let scope = log.control_epoch();
+        for event in ["Open", "Close"] {
+            log.state.record(&format!(
+                "[x][x][x] [ETC] {event} IRDPopupWindow Type : 2284"
+            ));
+        }
+        assert_ne!(scope, log.control_epoch());
+        assert!(!log.state.game_menu_open);
+        log.state.record("[x][x][x] [ETC] Send Move Map Packet : 1");
+        assert_eq!(log.room_visit(), None);
+        log.state
+            .record("[x][x][x] [NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok");
+        assert_eq!(log.dungeon_run(), Some(run));
+        assert_eq!(log.room_visit(), Some(run + 1));
+        log.state.record(
+            "[x][x][x] [ETC] change module : [MODULE_TYPE_MAIN_GAME(3)] -> [MODULE_TYPE_TOWN(1)]",
+        );
+        assert_eq!(log.dungeon_run(), None);
+        log.state.enter(71, Some(82));
+        assert!(log.dungeon_run().unwrap() > run + 1);
     }
 
     #[test]

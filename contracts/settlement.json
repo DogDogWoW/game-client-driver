@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "settlement",
+      "type": "action",
+      "id": "settlement.retry",
+      "contractVersion": "1.0",
+      "description": "在本次普通副本结算中按当前重试键提交一次再挑战。须明确接受无法独立报价的原生消耗，另查下一轮。",
+      "params": {"type":"object","additionalProperties":false,"required":["expectedRunId","acceptUnverifiedCost"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"acceptUnverifiedCost":{"type":"boolean","const":true}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"runId":{"type":"integer","minimum":1},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}},
+      "reads": ["settlement.controls"]
+    },
+    {
+      "module": "settlement",
+      "type": "action",
+      "id": "settlement.reselect",
+      "contractVersion": "1.0",
+      "description": "在本次普通副本结算中请求返回选图，需另行确认选图状态。",
+      "params": {"type":"object","additionalProperties":false,"required":["expectedRunId"],"properties":{"expectedRunId":{"type":"integer","minimum":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"runId":{"type":"integer","minimum":1},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}},
+      "reads": ["settlement.controls"]
+    },
+    {
+      "module": "settlement",
+      "type": "action",
+      "id": "settlement.return_for_run",
+      "contractVersion": "1.0",
+      "description": "核对通关状态和运行编号后请求返城。需要主机观测许可的结算面板先调用 settlement.prepare_return。投递未决时须查原结果，不重复发送。",
+      "params": {"type":"object","additionalProperties":false,"required":["expectedRunId"],"properties":{"expectedRunId":{"type":"integer","minimum":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"runId":{"type":"integer","minimum":1},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"},"visitId":{"type":"integer","minimum":0},"clearMapIndex":{"type":"integer","minimum":0,"maximum":4294967295},"control":{"type":"string"},"selectionRecorded":{"type":["boolean","null"]},"partySelectionClear":{"type":"boolean"}}}}},
+      "reads": ["settlement.controls"]
+    },
+    {
+      "module": "settlement",
+      "type": "query",
+      "id": "settlement.stage",
+      "contractVersion": "1.0",
+      "description": "读取当前已加载房间的原生结算窗口阶段。可指定预期战局及访房。阶段不证明领奖、到账或持久化。",
+      "params": {"type":"object","required":[],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedVisitId":{"type":"integer","minimum":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["room","stage"],"properties":{"room":{"type":"object","required":["dungeonId","runId","mapIndex","visitId","cell"],"properties":{"dungeonId":{"type":"integer","minimum":1,"maximum":4294967295},"runId":{"type":"integer","minimum":1},"mapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"visitId":{"type":"integer","minimum":1},"cell":{"type":"array","items":{"type":"integer","minimum":0},"minItems":2,"maxItems":2}}},"stage":{"type":"integer"}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    }
+  ]
+}

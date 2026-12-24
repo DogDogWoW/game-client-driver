@@ -7,7 +7,7 @@ mod actor_stats;
 use super::{hunter, pointer, read};
 use serde_json::{json, Value};
 
-pub(crate) fn held_hp(base: usize, actor: (usize, usize)) -> Option<driver_dnf::Vital> {
+pub(crate) fn held_hp(base: usize, actor: (usize, usize)) -> Option<dnf_native::Vital> {
     actor_stats::hp(base, actor)
 }
 
@@ -19,11 +19,13 @@ pub(crate) fn air_before(base: usize, actor: (usize, usize)) -> Option<([f32; 2]
 }
 
 // Called only for a held 139 pose after the local 16/4 movement check.
-pub(crate) fn held_guard(base: usize, actor: (usize, usize)) -> Option<driver_dnf::HeldGuard> {
+pub(crate) fn held_guard(base: usize, actor: (usize, usize)) -> Option<dnf_native::HeldGuard> {
     let status = hunter::protection(base, actor);
     let reduction = actor_stats::incoming(base, actor.0);
-    (crate::world::player_actor(base)? == actor).then_some(driver_dnf::HeldGuard {
-        active: status.map(|value| value.is_some()), duration_ms: status.flatten(), reduction,
+    (crate::world::player_actor(base)? == actor).then_some(dnf_native::HeldGuard {
+        active: status.map(|value| value.is_some()),
+        duration_ms: status.flatten(),
+        reduction,
     })
 }
 
@@ -179,8 +181,14 @@ pub(super) fn shortcut_icons(base: usize, actor: (usize, usize)) -> Option<Value
             let row = data["slots"].as_array()?.get(rows.len())?;
             (row["skillId"] == id && row["slot"] == slot).then(|| row["cooldownMs"].as_u64()).flatten()
         });
-        rows.push(driver_dnf::training_icons::row(slot, id, read(skill.checked_add(0x1bb9)?),
-            read(skill.checked_add(0x1b00)?).map(i32::from_le_bytes), read(skill.checked_add(0x1d38)?), ms));
+        rows.push(dnf_native::training_icons::row(
+            slot,
+            id,
+            read(skill.checked_add(0x1bb9)?),
+            read(skill.checked_add(0x1b00)?).map(i32::from_le_bytes),
+            read(skill.checked_add(0x1d38)?),
+            ms,
+        ));
     }
     let table = pointer(actor.0)?;
     let current_mp = || {

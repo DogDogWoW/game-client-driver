@@ -1,14 +1,14 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":false}}},
+    {"method":"biz","params":["act","ui.set_panel_open",{"panel":"inventory","open":false},"--contract-version","1.0","--wait","effect","--timeout-ms",3000],"assert":[{"path":"/effect","equals":true},{"path":"/readback/value/open","equals":false}]},
     {"method":"state","capture":{"beforeInventory":"/cursor"}},
-    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":true}}},
+    {"method":"biz","params":["act","ui.set_panel_open",{"panel":"inventory","open":true},"--contract-version","1.0","--wait","effect","--timeout-ms",3000],"assert":[{"path":"/effect","equals":true},{"path":"/readback/value/open","equals":true}]},
     {"method":"wait","params":{"cursor":{"$ref":"beforeInventory"},"kinds":["ui.panel_opened"],"data":{"panel":"inventory"},"timeoutMs":4000},"capture":{"inventory":"/event/data/nodeId","beforeTab":"/event/data/selectedIndex","openedSeq":"/event/eventSeq"}},
     {"method":"ui.tree","params":{"parent":{"$ref":"inventory"}},"select":{"path":"/selected","equals":false},"capture":{"otherTab":"/id"}},
-    {"method":"act","params":{"action":{"kind":"click","node":{"$ref":"otherTab"}}}},
+    {"method":"biz","params":["act","ui.click",{"node":{"$ref":"otherTab"}},"--contract-version","1.0"]},
     {"method":"wait","params":{"cursor":{"$ref":"openedSeq"},"kinds":["ui.panel_tab_changed"],"data":{"nodeId":{"$ref":"inventory"},"before":{"index":{"$ref":"beforeTab"}}},"timeoutMs":4000},"capture":{"changedSeq":"/event/eventSeq","currentTab":"/event/data/after/index"}},
     {"method":"ui.find","params":{"id":{"$ref":"otherTab"},"selected":true},"assert":[{"path":"/0/id","equals":{"$ref":"otherTab"}}]},
-    {"method":"act","params":{"action":{"kind":"set_panel_open","panel":"inventory","open":false}}},
+    {"method":"biz","params":["act","ui.set_panel_open",{"panel":"inventory","open":false},"--contract-version","1.0","--wait","effect","--timeout-ms",3000],"assert":[{"path":"/effect","equals":true},{"path":"/readback/value/open","equals":false}]},
     {"method":"wait","params":{"cursor":{"$ref":"changedSeq"},"kinds":["ui.panel_closed"],"data":{"nodeId":{"$ref":"inventory"},"selectedIndex":{"$ref":"currentTab"}},"timeoutMs":4000},"assert":[{"path":"/event/kind","equals":"ui.panel_closed"}]}
   ]
 }

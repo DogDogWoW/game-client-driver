@@ -1,13 +1,13 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"panel.read","params":{"panel":"inventory","slots":["0","3"],"fields":["itemId","count"]},"capture":{"stackCursor":"/cursor"},"assert":[{"path":"/slots/0/count","equals":3},{"path":"/slots/1/occupancy","equals":"empty"}]},
-    {"method":"extension","params":{"name":"mock.redistribute_stack","args":{"from":"0","to":"3","count":2}}},
+    {"method":"biz","params":["act","fixture.redistribute_stack",{"from":"0","to":"3","count":2},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"wait","params":{"kinds":["inventory.stack_redistributed"],"cursor":{"$ref":"stackCursor"},"data":{"itemId":100003,"count":2,"from":{"slot":"0"},"to":{"slot":"3"}},"timeoutMs":3000},"capture":{"splitSeq":"/event/eventSeq"},"assert":[{"path":"/event/data/evidence","equals":"balanced_slot_counts"},{"path":"/event/data/from/afterCount","equals":1},{"path":"/event/data/to/beforeCount","equals":0}]},
     {"method":"panel.wait","params":{"panel":"inventory","matchSlots":{"0":{"itemId":100003,"count":1},"3":{"itemId":100003,"count":2}},"fields":["itemId","count"],"timeoutMs":0},"assert":[{"path":"/matched","equals":true}]},
-    {"method":"extension","params":{"name":"mock.redistribute_stack","args":{"from":"3","to":"0","count":2}}},
+    {"method":"biz","params":["act","fixture.redistribute_stack",{"from":"3","to":"0","count":2},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"wait","params":{"kinds":["inventory.stack_redistributed"],"cursor":{"$ref":"splitSeq"},"data":{"itemId":100003,"count":2,"from":{"slot":"3","afterCount":0},"to":{"slot":"0","afterCount":3}},"timeoutMs":3000},"capture":{"mergeSeq":"/event/eventSeq"}},
-    {"method":"extension","params":{"name":"mock.set_stack_count","args":{"slot":"0","count":2}}},
+    {"method":"biz","params":["act","fixture.set_stack_count",{"slot":"0","count":2},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"events","params":{"cursor":{"$ref":"mergeSeq"},"kinds":["inventory.stack_redistributed"]},"assert":[{"path":"/events","equals":[]}]}
   ]
 }

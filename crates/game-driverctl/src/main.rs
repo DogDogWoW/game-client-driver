@@ -1,3 +1,4 @@
+mod biz;
 mod launch;
 mod scenario;
 mod session;
@@ -63,6 +64,7 @@ fn release_info() -> Value {
         "component": "driver",
         "version": env!("CARGO_PKG_VERSION"),
         "agent_api": agent_versions,
+        "dnf_contracts": "1.0",
         "driver_api": format!("{}.{}", api.major, api.minor),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -124,17 +126,21 @@ async fn execute() -> Result<Option<Value>, Failure> {
     }
     let target = endpoint(&selection)?;
     let Some(command) = positional.first().map(String::as_str) else {
-        return Err(invalid("game-driverctl [--pid PID | --endpoint PIPE | --instance NAME] <version|doctor|sessions|start|run|info|snapshot|tree|find|ui.read|panel.read|action|extension|wait|watch|close>"));
+        return Err(invalid("game-driverctl [--pid PID | --endpoint PIPE | --instance NAME] <version|doctor|sessions|start|run|info|snapshot|tree|find|ui.read|panel.read|action|extension|wait|watch|close|biz>"));
     };
     match (command, &positional[1..]) {
-        ("__serve", [endpoint]) => {
+        ("biz", rest) => return biz::execute(target, rest).await,
+        ("__serve", [endpoint]) | ("__serve_biz", [endpoint, _]) => {
             endpoint
                 .as_str()
                 .starts_with(session::PREFIX)
                 .then_some(())
                 .ok_or_else(|| invalid("invalid endpoint"))?;
             tokio::task::LocalSet::new()
-                .run_until(session::serve(endpoint))
+                .run_until(session::serve(
+                    endpoint,
+                    positional.get(2).map(String::as_str),
+                ))
                 .await?;
             Ok(Value::Null)
         }

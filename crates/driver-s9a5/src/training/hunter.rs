@@ -131,7 +131,8 @@ pub(super) fn buff115(base: usize, actor: (usize, usize)) -> Value {
         && read(base + 0x4af9645) == Some(*b"\x48\x8b\x46\x10")
     {
         hud().and_then(|root| {
-            let rows = driver_dnf::training_buff::rows(read_into, root + 0x2718, 45, effect.flatten())?;
+            let rows =
+                dnf_native::training_buff::rows(read_into, root + 0x2718, 45, effect.flatten())?;
             (hud()? == root).then_some(rows)
         })
     } else { None };
@@ -143,8 +144,10 @@ pub(super) fn buff115(base: usize, actor: (usize, usize)) -> Value {
         && read(base + 0x535774f) == Some(*b"\x4c\x8d\x87\x98\x0f\x00\x00")
         && read(base + 0x535777a) == Some(*b"\x4e\x63\x84\xa7\xe0\x0f\x00\x00")
     {
-        driver_dnf::training_buff::icon(read_into, base + 0xc614500, 0xff8)
-    } else { None };
+        dnf_native::training_buff::icon(read_into, base + 0xc614500, 0xff8)
+    } else {
+        None
+    };
     json!({"effect115":effect115(base, actor),"rows":rows,"icon":icon})
 }
 

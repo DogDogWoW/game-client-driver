@@ -1,7 +1,11 @@
 use crate::{keyboard, native, roster::Binding, window_thread, world};
-use driver_dnf::{ActionOutcome, ActionPhase, Direction, DriverError, DriverResult, MovementGait};
+use dnf_native::{ActionOutcome, ActionPhase, Direction, DriverError, DriverResult, MovementGait};
 use serde_json::json;
 use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -29,6 +33,7 @@ pub(crate) fn walk(
     direction: Direction,
     duration_ms: u32,
     gait: MovementGait,
+    stop: Arc<AtomicBool>,
 ) -> DriverResult<ActionOutcome> {
     if !(1..=2000).contains(&duration_ms) || gait != MovementGait::Walk {
         return Err(DriverError::new(
@@ -44,34 +49,93 @@ pub(crate) fn walk(
     };
     match binding.scene() {
         Some(scene @ "dungeon_loading")
-            if world::sample(binding, scene)
-                .is_some_and(|sample| sample.position.is_some() && sample.cell.is_some()) =>
+            if keyboard::supported() && crate::action_binding::supported() =>
         {
-            return keyboard::press_binding(direction_binding.to_owned(), duration_ms);
+            let cell = world::sample(binding, scene)
+                .filter(|sample| sample.position.is_some())
+                .and_then(|s| s.cell)
+                .ok_or_else(unavailable)?;
+            return keyboard::press_room_binding(
+                direction_binding,
+                duration_ms,
+                binding,
+                cell,
+                stop,
+                None,
+            );
         }
         Some("town") if supported() => (),
         _ => return Err(unavailable()),
     }
-    let actor = window_thread::call(move || apply(binding, None, axes))?.ok_or_else(unavailable)?;
+    let signal = stop.clone();
+    let actor = window_thread::call(move || {
+        if signal.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        apply(binding, None, axes)?
+            .map(Some)
+            .ok_or_else(unavailable)
+    })
+    .inspect_err(|_| stop.store(true, Ordering::Release))?;
+    let Some(actor) = actor else {
+        return Ok(crate::input_task::cancelled_before_input());
+    };
     let start = Instant::now();
     let deadline = start + Duration::from_millis(duration_ms.into());
-    let interrupted = loop {
-        let delay = deadline.saturating_duration_since(Instant::now());
-        if delay.is_zero() {
-            break window_thread::call(move || apply(binding, Some(actor), NEUTRAL))?.is_none();
+    let mut interrupted = false;
+    let mut frames = 1;
+    while Instant::now() < deadline && !stop.load(Ordering::Acquire) {
+        thread::sleep(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(16)),
+        );
+        if Instant::now() >= deadline {
+            break;
         }
-        thread::sleep(delay.min(Duration::from_millis(16)));
-        if Instant::now() < deadline
-            && window_thread::call(move || apply(binding, Some(actor), axes))?.is_none()
-        {
-            break true;
+        let signal = stop.clone();
+        match window_thread::call(move || {
+            if signal.load(Ordering::Acquire) || Instant::now() >= deadline {
+                return Ok(None);
+            }
+            apply(binding, Some(actor), axes)
+        }) {
+            Ok(Some(_)) => frames += 1,
+            Ok(None) if Instant::now() >= deadline => break,
+            Err(e) if e.code.eq_ignore_ascii_case("OUTCOME_UNKNOWN") => {
+                stop.store(true, Ordering::Release);
+                return Ok(receipt(start, frames, false, true));
+            }
+            _ => {
+                interrupted = true;
+                break;
+            }
         }
-    };
-    Ok(ActionOutcome {
+    }
+    // Only the same live actor with neutral inputs may receive the final release.
+    let released = matches!(
+        window_thread::call(move || apply(binding, Some(actor), NEUTRAL)),
+        Ok(Some(_))
+    );
+    Ok(receipt(
+        start,
+        frames,
+        released,
+        interrupted || stop.load(Ordering::Acquire),
+    ))
+}
+
+fn receipt(start: Instant, frames: u32, released: bool, interrupted: bool) -> ActionOutcome {
+    let mut detail = json!({"transport":"direct","heldMs":start.elapsed().as_millis() as u64,
+            "dispatched":true,"appliedFrames":frames,"released":released,"releaseInterrupted":interrupted || !released});
+    if !released {
+        detail["code"] = json!("OUTCOME_UNKNOWN");
+        detail["partial"] = json!(true);
+    }
+    ActionOutcome {
         status: ActionPhase::Dispatched,
-        detail: json!({"transport":"direct","heldMs":start.elapsed().as_millis() as u64,
-            "released":true,"releaseInterrupted":interrupted}),
-    })
+        detail,
+    }
 }
 
 pub(crate) fn walk_input(direction: Direction) -> Option<([u32; 2], &'static str)> {
@@ -123,7 +187,28 @@ fn apply(
     unsafe {
         address.write(axes);
         apply_walk(actor.object);
-        address.write(NEUTRAL);
+        // Never restore through an expired actor or overwrite a newly acquired axis.
+        if world::town_actor(base) != Some(actor.object)
+            || native::pointer(actor.object + 0x208) != Some(actor.transform)
+        {
+            return Err(crate::modules::unknown(
+                "Town actor changed during movement",
+            ));
+        }
+        let current = native::read::<8>(actor.object + AXES);
+        if current.as_ref().map(|v| v.as_slice()) == Some(axes.map(u32::to_le_bytes).as_flattened())
+        {
+            address.write(NEUTRAL);
+            if native::read(actor.object + AXES) != Some([4, 0, 0, 0, 4, 0, 0, 0]) {
+                return Err(crate::modules::unknown(
+                    "Town movement axis restoration was not confirmed",
+                ));
+            }
+        } else if current != Some([4, 0, 0, 0, 4, 0, 0, 0]) {
+            return Err(crate::modules::unknown(
+                "Town movement input ownership changed",
+            ));
+        }
     }
     Ok(Some(actor))
 }
@@ -132,6 +217,14 @@ fn apply(
 mod tests {
     use super::*;
 
+    #[test]
+    fn s9a5_town_partial_is_never_reported_as_released() {
+        let value = receipt(Instant::now(), 2, false, true).detail;
+        assert_eq!(value["code"], "OUTCOME_UNKNOWN");
+        assert_eq!(value["released"], false);
+        assert_eq!(value["appliedFrames"], 2);
+        assert_eq!(value["partial"], true);
+    }
     #[test]
     fn cardinal_walk_uses_town_axes_and_native_direction_bindings() {
         assert_eq!(walk_input(Direction::Left), Some(([0, 4], "I02")));

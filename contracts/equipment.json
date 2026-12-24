@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "equipment",
+      "type": "action",
+      "id": "equipment.change_worn_item",
+      "contractVersion": "1.1",
+      "description": "按当前角色、容器、部位和两端预期模板执行一次穿戴、卸下或互换。空端必须显式传 null，同模板拒绝。符文卸下用 bagSlot=0 且 bagItemId=null，回包落点另行核验。",
+      "params": {"type":"object","additionalProperties":false,"required":["characterId","container","bagSlot","bagItemId","wornSlot","wornItemId"],"properties":{"characterId":{"type":"integer","minimum":1,"maximum":4294967295},"container":{"type":"string","enum":["main","avatar","pet","talisman","jade"]},"bagSlot":{"type":"integer","minimum":0,"maximum":4294967295},"bagItemId":{"type":["integer","null"],"minimum":3,"maximum":4294967294},"wornSlot":{"type":"string","minLength":1},"wornItemId":{"type":["integer","null"],"minimum":3,"maximum":4294967294}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"characterId":{"type":"integer","minimum":1,"maximum":4294967295},"container":{"type":"string","enum":["main","avatar","pet","talisman","jade"]},"bagSlot":{"type":["integer","null"],"minimum":0,"maximum":4294967295},"wornSlot":{"type":"string","minLength":1},"transport":{"type":"string","minLength":1}}}}},
+      "reads": ["inventory.wearable_slots"],
+      "requires": [{"type":"query","id":"inventory.wearable_slots","contractVersion":"1.1"}]
+    }
+  ]
+}
