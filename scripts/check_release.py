@@ -10,26 +10,27 @@ import tempfile
 import time
 from zipfile import ZipFile
 
-from package_release import check_pe, digest
+from package_release import check_pe, digest, tool_contracts
 
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def check(bin_dir, example, garden_script):
+def check(bin_dir, example, garden_script, *, cwd):
     env = dict(os.environ, GAME_DRIVER_LOG="0")
     cli = bin_dir / "game-driverctl.exe"
 
     def command(*args):
         result = subprocess.run([cli, *args], check=True, capture_output=True,
-                                timeout=20, env=env, creationflags=EXE_FLAGS)
+                                timeout=20, env=env, cwd=cwd, creationflags=EXE_FLAGS)
         payload = json.loads(result.stdout)
         assert payload["ok"], "driver CLI reported an error"
         return payload["result"]
 
     version = command("version", "--json")
     expected_version = version["version"]
+    assert version["dnf_contracts"] == "1.0"
     assert version["agent_api"] and "1.2" in version["agent_api"]
     assert expected_version in subprocess.check_output([cli, "--version"], text=True)
     assert command("doctor", "--json")["version"] == expected_version
@@ -128,11 +129,21 @@ def from_archives(directory):
             with ZipFile(directory / zip_name) as archive:
                 for member in members:
                     archive.extract(member, clean)
+        with ZipFile(directory / "driver-tools-windows-x64.zip") as archive:
+            expected = tool_contracts()
+            actual = [p for p in archive.namelist() if p.startswith(("contracts/", "mock-contracts/"))
+                      or p == "contracts-manifest.json"]
+            if sorted(actual) != sorted(expected):
+                raise ValueError("Missing, duplicate or unexpected contract files")
+            for name, source in expected.items():
+                if archive.read(name) != source:
+                    raise ValueError(f"Contract differs from source: {name}")
+                archive.extract(name, clean)
         skill = (clean / "skills/game-client-driver/SKILL.md").read_bytes()
         if not skill or skill != (ROOT / "skills/game-client-driver/SKILL.md").read_bytes():
             raise ValueError("Driver Skill differs from source")
         try:
-            check(clean, clean / "examples/mock-town.json", clean / "check_agent.py")
+            check(clean, clean / "examples/mock-town.json", clean / "check_agent.py", cwd=clean)
         finally:
             stop_isolated_cli(clean / "game-driverctl.exe")
 
@@ -146,5 +157,6 @@ if __name__ == "__main__":
     if args.dist:
         from_archives(args.dist)
     else:
+        # Raw cargo binaries use the source tree's contracts/ directory.
         check(args.bin, ROOT / "crates/game-driverctl/examples/mock-town.json",
-              ROOT / "crates/driver-signal-garden/check_agent.py")
+              ROOT / "crates/driver-signal-garden/check_agent.py", cwd=ROOT)

@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+driver-contract.workspace = true
 automation-core.workspace = true
 driver-api.workspace = true
 quiet-launch = { path = "../quiet-launch" }

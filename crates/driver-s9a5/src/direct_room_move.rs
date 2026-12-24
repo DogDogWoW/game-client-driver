@@ -3,7 +3,8 @@ use crate::{
     roster::Binding,
     world::{self, DungeonCell},
 };
-use driver_dnf::{Direction, DriverError, DriverResult};
+use dnf_native::Direction;
+use driver_api::{DriverError, DriverResult};
 
 const REQUEST_MOVE: usize = 0x533_6CC0;
 const MAP_TABLE: usize = 0x8FE_B588;
@@ -29,7 +30,14 @@ pub(crate) fn dispatch(
     from: DungeonCell,
     direction: &Direction,
     to: [u32; 2],
+    before_submit: impl FnOnce() -> DriverResult<()>,
 ) -> DriverResult<()> {
+    if !crate::room_test::enabled() {
+        return Err(DriverError::new(
+            "test_room_disabled",
+            "Room validation is not enabled",
+        ));
+    }
     let base = layout().ok_or_else(unavailable)?;
     if world::dungeon_cell(base, binding) != Some(from) {
         return Err(DriverError::new("room_changed", "The native room changed"));
@@ -73,11 +81,12 @@ pub(crate) fn dispatch(
     let submit: unsafe extern "system" fn(usize, i32, u32, u32, u8) =
         unsafe { std::mem::transmute(base + REQUEST_MOVE) };
     // The ordinary wrapper supplies a null transition context and checks the local member.
+    before_submit()?;
     unsafe { submit(stage, native_direction, to[0], to[1], 0) };
     if read(map + 0x4178) != Some([1]) {
         return Err(DriverError::new(
-            "move_rejected",
-            "The native room move was not sent",
+            "OUTCOME_UNKNOWN",
+            "The native room move was submitted without a confirmed pending state",
         ));
     }
     Ok(())

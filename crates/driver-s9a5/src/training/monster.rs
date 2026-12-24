@@ -1,38 +1,14 @@
-use super::{Binding, ClientLog, Panel, binding, context, read, window_thread};
-use driver_dnf::{
-    DriverError, DriverResult,
-    training_monster::{self, Picker},
-};
-use serde_json::Value;
-pub(crate) const NAME: &str = "s9a5.training_monster";
-
-pub(crate) fn request(
-    log: &mut ClientLog,
-    roster: Option<Binding>,
-    selection: Option<u32>,
-) -> DriverResult<Value> {
-    let stale = || DriverError::new("wrong_scene", "The training panel is not active");
-    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
-    window_thread::call(move || {
-        let base = binding().ok_or_else(stale)?;
-        let panel = Panel::active(roster, visit).map_err(|_| stale())?;
-        let current = || {
-            let now = Panel::active(roster, visit).ok()?;
-            if now.actor != panel.actor || now.popup != panel.popup {
-                return None;
-            }
-            Some(now.popup)
-        };
-        apply(base, selection, current)
-    })
-}
+use super::read;
+use dnf_native::training_monster::{self, Entry, Picker};
+use driver_api::{DriverError, DriverResult};
+use serde_json::{json, Value};
 
 fn ptr(address: usize) -> Option<usize> {
     read(address)
         .map(usize::from_le_bytes)
         .filter(|p| *p >= 0x10000)
 }
-fn apply(
+pub(crate) fn apply(
     base: usize,
     wanted: Option<u32>,
     current: impl Fn() -> Option<usize>,
@@ -65,15 +41,34 @@ fn apply(
             super::native_name,
         )
     };
-    training_monster::request(
+    select(
         wanted,
         inspect,
+        |id| {
+            let start = ptr(model.checked_add(0xe0)?)?;
+            let end = ptr(model.checked_add(0xe8)?)?;
+            let span = end.checked_sub(start)?;
+            if span % 0x98 != 0 || !(1..=1024).contains(&(span / 0x98)) {
+                return None;
+            }
+            // Snapshot the bounded flat list once instead of a process read
+            // per row. Re-resolve after open, as the native model may change.
+            let mut rows = vec![0; span];
+            if !crate::native::read_into(start, &mut rows) {
+                return None;
+            }
+            unique_index(id, span / 0x98, |index| {
+                let offset = index * 0x98 + 0x4c;
+                Some(u32::from_le_bytes(
+                    rows[offset..offset + 4].try_into().ok()?,
+                ))
+            })
+        },
         |index| picker(base, current()?, index),
         |ui| unsafe {
             let invoke: unsafe extern "system" fn(usize, &u32, &usize, &usize) =
                 std::mem::transmute(base + super::INVOKE);
             invoke(ui.listener, &super::CLICK_BUTTON2, &0, &0);
-            Ok(())
         },
         |index| unsafe {
             // The bound tree handler consumes only the entry index at +08 and
@@ -83,6 +78,74 @@ fn apply(
                 std::mem::transmute(base + 0x4a54ca0);
             select(&event);
         },
+    )
+}
+
+// Resolve only live, unique rows. The native flat model and the visible
+// picker must agree on the same unlocked, selectable leaf before and after open.
+fn unique_index(id: u32, rows: usize, at: impl Fn(usize) -> Option<u32>) -> Option<u32> {
+    if id == 0 || !(1..=1024).contains(&rows) {
+        return None;
+    }
+    let mut found = None;
+    for i in 0..rows {
+        if at(i)? == id && found.replace(i as u32).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+fn select(
+    wanted: Option<u32>,
+    read: impl Fn(Option<u32>) -> Option<Entry>,
+    resolve: impl Fn(u32) -> Option<u32>,
+    picker: impl Fn(u32) -> Option<Picker>,
+    open: impl FnOnce(&Picker),
+    choose: impl FnOnce(u32),
+) -> DriverResult<Value> {
+    let stale = super::stale;
+    let unknown = || {
+        DriverError::new(
+            "OUTCOME_UNKNOWN",
+            "Read back the original monster selection",
+        )
+    };
+    let mut current = read(None).ok_or_else(stale)?;
+    let mut changed = false;
+    if let Some(id) = wanted.filter(|&id| id != current.id) {
+        let index = resolve(id).ok_or_else(stale)?;
+        let ready = |item: &Entry| !item.locked && item.flags == Some(false);
+        let target = read(Some(index))
+            .filter(|item| item.index == index && item.id == id && ready(item))
+            .ok_or_else(stale)?;
+        let mut ui = picker(index).ok_or_else(stale)?;
+        if !ready(&current) || ui.open || read(None).as_ref() != Some(&current) {
+            return Err(stale());
+        }
+        open(&ui);
+        ui.open = true;
+        if picker(index).as_ref() != Some(&ui)
+            || resolve(id) != Some(index)
+            || read(None).as_ref() != Some(&current)
+            || read(Some(index)).as_ref() != Some(&target)
+        {
+            return Err(unknown());
+        }
+        choose(index);
+        current = read(None)
+            .filter(|item| *item == target)
+            .ok_or_else(unknown)?;
+        ui.open = false;
+        if picker(index).as_ref() != Some(&ui) {
+            return Err(unknown());
+        }
+        changed = true;
+    }
+    Ok(
+        json!({"index":current.index,"monsterId":current.id,"monsterName":current.name,
+        "locked":current.locked,"changed":changed,"aiOff":current.flags,
+        "procActionOff":current.flags,"active":null}),
     )
 }
 
@@ -143,4 +206,58 @@ fn picker(base: usize, panel: usize, index: u32) -> Option<Picker> {
         leaf,
         open: open == 1,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn training_picker_matches_live_identity_and_preserves_a_partial_open() {
+        assert_eq!(unique_index(81, 3, |i| Some([9, 81, 90][i])), Some(1));
+        assert_eq!(unique_index(81, 3, |i| Some([81, 1, 81][i])), None);
+        assert_eq!(unique_index(9, 3, |i| (i != 1).then_some(9)), None);
+        assert_eq!(unique_index(9, 1025, |_| unreachable!()), None);
+        let selected = Cell::new(0);
+        let open = Cell::new(false);
+        let read = |index: Option<u32>| {
+            let index = index.unwrap_or(selected.get());
+            Some(Entry {
+                index,
+                id: 400 + index,
+                name: index.to_string(),
+                locked: false,
+                flags: Some(false),
+            })
+        };
+        let run = |wanted, rebind| {
+            select(
+                wanted,
+                read,
+                |_| Some(5),
+                |_| {
+                    Some(Picker {
+                        button: 1,
+                        listener: 2,
+                        tree: 3,
+                        leaf: if rebind && open.get() { 7 } else { 4 },
+                        open: open.get(),
+                    })
+                },
+                |_| open.set(true),
+                |i| {
+                    selected.set(i);
+                    open.set(false);
+                },
+            )
+        };
+        assert_eq!(run(None, false).unwrap()["changed"], false);
+        assert!(!open.get());
+        assert_eq!(run(Some(405), true).unwrap_err().code, "OUTCOME_UNKNOWN");
+        assert!(open.get());
+        assert_eq!(selected.get(), 0);
+        open.set(false);
+        assert_eq!(run(Some(405), false).unwrap()["monsterId"], 405);
+    }
 }

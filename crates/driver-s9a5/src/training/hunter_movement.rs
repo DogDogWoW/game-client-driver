@@ -1,6 +1,7 @@
 //! S9A5 training snapshots only. Keep the requested horizontal speed separate
 //! from the velocity actually held by the actor's coordinate provider.
 use super::{pointer, read, word};
+use dnf_actor_sample::{speed_parts, MotionLayout};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -28,28 +29,17 @@ fn layout(base: usize) -> bool {
     }) == Some(base)
 }
 
-fn axes(raw: &[u8], offset: usize) -> Option<[f32; 3]> {
-    let value = |i: usize| -> Option<f32> {
-        let f = f32::from_le_bytes(raw.get(i..i + 4)?.try_into().ok()?);
-        f.is_finite().then_some(f)
-    };
-    Some([value(offset)?, value(offset + 4)?, value(offset + 8)?])
-}
-
-fn motion_axes(base: usize, raw: &[u8]) -> Option<([f32; 3], [f32; 3])> {
+fn motion_layout(base: usize, raw: &[u8]) -> Option<MotionLayout> {
     let table = usize::from_le_bytes(raw.get(..8)?.try_into().ok()?);
-    let (pos, speed) = match table.checked_sub(base)? {
-        INLINE => (8, 0x20),
-        EXTERNAL => (0x45, 0x51),
-        _ => return None,
-    };
-    Some((axes(raw, pos)?, axes(raw, speed)?))
+    match table.checked_sub(base)? {
+        INLINE => Some(MotionLayout::Inline),
+        EXTERNAL => Some(MotionLayout::External),
+        _ => None,
+    }
 }
 
 fn decode(base: usize, raw: &[u8]) -> Option<Value> {
-    let (position, velocity) = motion_axes(base, raw)?;
-    let z = i32::from_le_bytes(raw.get(0x34..0x38)?.try_into().ok()?);
-    Some(json!({"position":position, "velocity":velocity, "accelerationZ":z}))
+    motion_layout(base, raw)?.decode(raw)
 }
 
 // +4a38 drives horizontal movement. The adjacent value is the speed sent
@@ -111,41 +101,16 @@ fn jump_parts(base: usize, stats: usize) -> Option<Value> {
         return None;
     }
     let scale = f32::from_le_bytes(read(base + 0xc0915f0)?);
-    driver_dnf::training_jump(&read(stats.checked_add(0x1ac)?)?, scale)
-}
-
-// The native stat totals precede the skill's animation weighting.
-fn speed_parts(data: &[u8; 44], alternate: bool) -> Option<Value> {
-    let int = |i: usize| Some(i32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?));
-    let float = |i: usize| {
-        let n = f32::from_bits(int(i)? as u32);
-        n.is_finite().then_some(n)
-    };
-    let (movement, move_rate, move_extra) = (int(0)?, float(4)?, float(36)?);
-    let (attack, attack_rate, attack_extra) = (int(12)?, float(16)?, float(40)?);
-    let total = |base: i32, rate: f32, extra: f32| {
-        let value = base as f32 * (rate + extra);
-        (base > 0 && value.is_finite()).then_some((value as i32).max(1))
-    };
-    Some(json!({
-        "alternate": alternate,
-        "attack": [attack, attack_rate, attack_extra],
-        "movement": [movement, move_rate, move_extra],
-        "attackLimit": float(20),
-        "movementLimit": float(8),
-        "attackPermille": total(attack, attack_rate, attack_extra)?,
-        "movePermille": total(movement, move_rate, move_extra)?,
-    }))
+    dnf_native::training_jump(&read(stats.checked_add(0x1ac)?)?, scale)
 }
 
 pub(crate) fn projectile_position(base: usize, actor: (usize, usize)) -> Option<Value> {
-    if !layout(base) { return None; }
+    if !layout(base) {
+        return None;
+    }
     let (_, _, provider) = coordinates(actor)?;
     let raw = read::<0x51>(provider)?;
-    let offset = match usize::from_le_bytes(raw[..8].try_into().ok()?).checked_sub(base)? {
-        INLINE => 8, EXTERNAL => 0x45, _ => return None,
-    };
-    Some(json!(axes(&raw, offset)?))
+    Some(json!(motion_layout(base, &raw)?.position(&raw)?))
 }
 
 fn coordinates(actor: (usize, usize)) -> Option<(usize, usize, usize)> {
@@ -170,9 +135,15 @@ fn coordinates(actor: (usize, usize)) -> Option<(usize, usize, usize)> {
 }
 
 pub(crate) fn air_before(base: usize, actor: (usize, usize)) -> Option<[f32; 2]> {
-    if word(actor.0.checked_add(0x4964)?)? != 6 || !layout(base) || super::career(base, actor)? != (16, 4) { return None; }
+    if word(actor.0.checked_add(0x4964)?)? != 6
+        || !layout(base)
+        || super::career(base, actor)? != (16, 4)
+    {
+        return None;
+    }
     let source = coordinates(actor)?;
-    let (position, velocity) = motion_axes(base, &read::<0x5d>(source.2)?)?;
+    let raw = read::<0x5d>(source.2)?;
+    let (position, velocity) = motion_layout(base, &raw)?.axes(&raw)?;
     (coordinates(actor)? == source && word(actor.0.checked_add(0x4964)?)? == 6)
         .then_some([position[2], velocity[2]])
 }
@@ -191,33 +162,41 @@ fn combo_step(base: usize, object: usize) -> Option<u32> {
     (step <= 4 && word(object.checked_add(0x4964)?)? == 8).then_some(step)
 }
 
-pub(crate) fn held(base: usize, actor: (usize, usize), state: u32) -> Option<(Option<u32>, [f32; 3])> {
+pub(crate) fn held(
+    base: usize,
+    actor: (usize, usize),
+    state: u32,
+) -> Option<(Option<u32>, [f32; 3])> {
     if !layout(base) || super::career(base, actor)? != (16, 4) {
         return None;
     }
     let (_, _, provider) = coordinates(actor)?;
     let raw = read::<0x51>(provider)?;
-    let offset = match usize::from_le_bytes(raw[..8].try_into().ok()?).checked_sub(base)? {
-        INLINE => 8,
-        EXTERNAL => 0x45,
-        _ => return None,
-    };
+    let layout = motion_layout(base, &raw)?;
     let phase = match state {
         8 => combo_step(base, actor.0),
         135..=164 => Some(word(actor.0.checked_add(0x10bbc)?)?),
         _ => None,
     };
-    (word(actor.0.checked_add(0x4964)?)? == state).then_some((phase, axes(&raw, offset)?))
+    (word(actor.0.checked_add(0x4964)?)? == state).then_some((phase, layout.position(&raw)?))
 }
 
-pub(crate) fn sample(base: usize, actor: (usize, usize), table: usize, vigilante: bool) -> Option<Value> {
+pub(crate) fn sample(
+    base: usize,
+    actor: (usize, usize),
+    table: usize,
+    vigilante: bool,
+) -> Option<Value> {
     let object = actor.0;
     let state = word(object.checked_add(0x4964)?)?;
     let phased = if vigilante {
         matches!(state, 135..=164)
     } else {
         // A reload dash keeps the original finisher's state and phase.
-        matches!(state, 105 | 106 | 113 | 118 | 121 | 123 | 124 | 127 | 129 | 131)
+        matches!(
+            state,
+            105 | 106 | 113 | 118 | 121 | 123 | 124 | 127 | 129 | 131
+        )
     };
     if (!vigilante && !phased && !matches!(state, 6 | 7 | 15 | 125))
         || !layout(base)
@@ -234,11 +213,14 @@ pub(crate) fn sample(base: usize, actor: (usize, usize), table: usize, vigilante
         return None;
     }
     if vigilante
-        && read(base + 0x5043f50) == Some(*b"\x48\x83\xec\x28\x8b\x81\x28\x04\x00\x00\x83\xf8\x01\x76\x10")
+        && read(base + 0x5043f50)
+            == Some(*b"\x48\x83\xec\x28\x8b\x81\x28\x04\x00\x00\x83\xf8\x01\x76\x10")
     {
         let facing = match u32::from_le_bytes(read(object.checked_add(0x428)?)?) {
             n @ 0..=1 => Some(n as u8),
-            _ => read::<1>(provider.checked_add(0x44)?).map(|[v]| v).filter(|v| *v <= 1),
+            _ => read::<1>(provider.checked_add(0x44)?)
+                .map(|[v]| v)
+                .filter(|v| *v <= 1),
         };
         motion["facing"] = json!(facing);
     }
@@ -268,7 +250,8 @@ pub(crate) fn sample(base: usize, actor: (usize, usize), table: usize, vigilante
         motion["animationRatePercent"] = json!(animation_rate(base, object, table));
     }
     if vigilante || matches!(state, 125 | 131) {
-        motion["speedParts"] = hunter_speed_parts(base, object, table, vigilante).unwrap_or(Value::Null);
+        motion["speedParts"] =
+            hunter_speed_parts(base, object, table, vigilante).unwrap_or(Value::Null);
     }
     motion["ignoreRate"] = json!(read::<1>(object.checked_add(0x57b8)?)? != [0]);
     if phased {
@@ -303,7 +286,11 @@ mod tests {
             (8, 2, false, true, None),
             (8, 2, true, false, None),
         ] {
-            let code = if signature { b"\x8b\x81\x20\x4d\x00\x00\xc3" } else { &[0; 7] };
+            let code = if signature {
+                b"\x8b\x81\x20\x4d\x00\x00\xc3"
+            } else {
+                &[0; 7]
+            };
             let addr = code.as_ptr() as usize;
             let mut table = [0usize; 0x1708 / 8 + 1];
             if slot {
@@ -314,7 +301,10 @@ mod tests {
             object[0x4964] = state;
             object[0x4d20..].copy_from_slice(&step.to_le_bytes());
             std::hint::black_box((&table, &object));
-            assert_eq!(combo_step(addr - 0x50ccd70, object.as_ptr() as usize), expected);
+            assert_eq!(
+                combo_step(addr - 0x50ccd70, object.as_ptr() as usize),
+                expected
+            );
         }
     }
 

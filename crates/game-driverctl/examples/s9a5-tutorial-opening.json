@@ -13,11 +13,11 @@
       "params": {"path":"/snapshot/details/logged_popups/2555","equals":true,"timeoutMs":12000}
     },
     {
-      "method": "act",
-      "params": {"action":{"kind":"key","key":"ESC"}},
+      "method": "biz",
+      "params": ["act", "input.tap_key", {"key": "ESC"}, "--contract-version", "1.0"],
       "assert": [
-        {"path":"/detail/keyPublished","equals":true},
-        {"path":"/detail/released","equals":true}
+        {"path":"/receipt/detail/keyPublished","equals":true},
+        {"path":"/receipt/detail/released","equals":true}
       ]
     },
     {
@@ -25,11 +25,11 @@
       "params": {"path":"/snapshot/details/logged_popups/1817","equals":true,"timeoutMs":12000}
     },
     {
-      "method": "act",
-      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "method": "biz",
+      "params": ["act", "input.tap_key", {"key": "ENTER"}, "--contract-version", "1.0"],
       "assert": [
-        {"path":"/detail/keyPublished","equals":true},
-        {"path":"/detail/released","equals":true}
+        {"path":"/receipt/detail/keyPublished","equals":true},
+        {"path":"/receipt/detail/released","equals":true}
       ]
     },
     {
@@ -48,11 +48,11 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "method": "biz",
+      "params": ["act", "input.tap_key", {"key": "ENTER"}, "--contract-version", "1.0"],
       "assert": [
-        {"path":"/detail/keyPublished","equals":true},
-        {"path":"/detail/released","equals":true}
+        {"path":"/receipt/detail/keyPublished","equals":true},
+        {"path":"/receipt/detail/released","equals":true}
       ]
     },
     {
@@ -63,11 +63,11 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "method": "biz",
+      "params": ["act", "input.tap_key", {"key": "ENTER"}, "--contract-version", "1.0"],
       "assert": [
-        {"path":"/detail/keyPublished","equals":true},
-        {"path":"/detail/released","equals":true}
+        {"path":"/receipt/detail/keyPublished","equals":true},
+        {"path":"/receipt/detail/released","equals":true}
       ]
     },
     {
@@ -78,11 +78,11 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "method": "biz",
+      "params": ["act", "input.tap_key", {"key": "ENTER"}, "--contract-version", "1.0"],
       "assert": [
-        {"path":"/detail/keyPublished","equals":true},
-        {"path":"/detail/released","equals":true}
+        {"path":"/receipt/detail/keyPublished","equals":true},
+        {"path":"/receipt/detail/released","equals":true}
       ]
     },
     {
@@ -93,11 +93,11 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "method": "biz",
+      "params": ["act", "input.tap_key", {"key": "ENTER"}, "--contract-version", "1.0"],
       "assert": [
-        {"path":"/detail/keyPublished","equals":true},
-        {"path":"/detail/released","equals":true}
+        {"path":"/receipt/detail/keyPublished","equals":true},
+        {"path":"/receipt/detail/released","equals":true}
       ]
     },
     {
@@ -108,11 +108,11 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action":{"kind":"key","key":"ENTER"}},
+      "method": "biz",
+      "params": ["act", "input.tap_key", {"key": "ENTER"}, "--contract-version", "1.0"],
       "assert": [
-        {"path":"/detail/keyPublished","equals":true},
-        {"path":"/detail/released","equals":true}
+        {"path":"/receipt/detail/keyPublished","equals":true},
+        {"path":"/receipt/detail/released","equals":true}
       ]
     },
     {

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "loot",
+      "type": "query",
+      "id": "loot.room_items",
+      "contractVersion": "1.0",
+      "description": "读取当前掉落、拾取候选及原生选中项。候选和消失均不证明已拾取，采样年龄单位为毫秒。",
+      "params": {"type":"object","required":["expectedRunId","expectedMapIndex"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedMapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"expectedVisitId":{"type":"integer","minimum":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["source","character","runId","mapIndex","visitId","captureAgeUpperBoundMs","coverage","pickupCandidates","pickupSelection","projectedSelectorRange","items"],"properties":{"source":{"type":"string","minLength":1},"character":{"type":"string","minLength":1},"runId":{"type":"integer","minimum":1},"mapIndex":{"type":"integer","minimum":1},"visitId":{"type":"integer","minimum":1},"captureAgeUpperBoundMs":{"type":"integer","minimum":0},"coverage":{"type":"string","enum":["complete","partial"]},"pickupCandidates":{"type":["array","null"],"items":{"type":"integer","minimum":1}},"pickupSelection":{"type":"object","required":["status","groundKey"],"properties":{"status":{"type":"string","enum":["selected","none","unknown"]},"groundKey":{"type":["integer","null"]}}},"projectedSelectorRange":{"type":["object","null"],"required":["maxDeltaX","maxDeltaY"],"properties":{"maxDeltaX":{"type":"integer","minimum":1},"maxDeltaY":{"type":"integer","minimum":1}}},"items":{"type":"array","items":{"type":"object","required":["groundKey","position","itemId","count","candidate"],"properties":{"groundKey":{"type":"integer","minimum":1},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"itemId":{"type":["integer","null"]},"count":{"type":["integer","null"]},"candidate":{"type":["boolean","null"]}}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    }
+  ]
+}

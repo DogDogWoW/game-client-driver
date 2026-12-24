@@ -1,5 +1,5 @@
 use crate::{native, roster::Binding, world};
-use driver_dnf::{Direction, Position};
+use dnf_native::{Direction, Position};
 
 const MAP_GETTER: usize = 0x1E_7920;
 const GATE_RECT_SETUP: usize = 0x428_452E;

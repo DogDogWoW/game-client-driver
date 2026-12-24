@@ -1,9 +1,12 @@
 {
   "inputs": {"stopMoveDirection":"right","stopMoveDurationMs":2000},
   "steps": [
-    {"method":"act","params":{"waitFor":"accepted","action":{"kind":"move","direction":{"$ref":"stopMoveDirection"},"durationMs":{"$ref":"stopMoveDurationMs"}}},"capture":{"stopMoveTarget":"/actionId","stopMoveCursor":"/cursor"},"assert":[{"path":"/status","equals":"accepted"}]},
-    {"method":"act","params":{"action":{"kind":"stop_move","targetActionId":{"$ref":"stopMoveTarget"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/targetActionId","equals":{"$ref":"stopMoveTarget"}}]},
+    {"method":"state","capture":{"stopMoveOwner":"/snapshot/character"},"assert":[{"path":"/snapshot/details/actor_motion/moving","equals":false}]},
+    {"method":"biz","params":["act","input.move",{"direction":{"$ref":"stopMoveDirection"},"durationMs":{"$ref":"stopMoveDurationMs"}},"--contract-version","1.0","--wait","accepted"],"capture":{"stopMoveTarget":"/receipt/actionId","stopMoveCursor":"/receipt/cursor","stopMoveOperation":"/operation"},"assert":[{"path":"/phase","equals":"accepted"}]},
+    {"method":"wait.state","params":{"path":"/snapshot/details/actor_motion/moving","equals":true,"timeoutMs":1000},"assert":[{"path":"/snapshot/character","equals":{"$ref":"stopMoveOwner"}}]},
+    {"method":"biz","params":["stop",{"$ref":"stopMoveOperation"}],"assert":[{"path":"/stopRequested","equals":true},{"path":"/receipt/status","equals":"dispatched"},{"path":"/receipt/detail/targetActionId","equals":{"$ref":"stopMoveTarget"}}]},
     {"method":"wait","params":{"cursor":{"$ref":"stopMoveCursor"},"kinds":["action.observed","action.dispatched","action.rejected","action.failed"],"data":{"actionId":{"$ref":"stopMoveTarget"}},"timeoutMs":5000},"assert":[{"path":"/event/data/detail/released","equals":true},{"path":"/event/data/detail/stopRequested","equals":true}]},
-    {"method":"action.status","params":{"actionId":{"$ref":"stopMoveTarget"}},"assert":[{"path":"/detail/released","equals":true},{"path":"/detail/stopRequested","equals":true}]}
+    {"method":"biz","params":["status",{"$ref":"stopMoveOperation"}],"assert":[{"path":"/receipt/actionId","equals":{"$ref":"stopMoveTarget"}},{"path":"/released","equals":true},{"path":"/stopRequested","equals":true}]},
+    {"method":"state","assert":[{"path":"/snapshot/character","equals":{"$ref":"stopMoveOwner"}},{"path":"/snapshot/details/actor_motion/moving","equals":false}]}
   ]
 }

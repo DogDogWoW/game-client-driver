@@ -2,7 +2,7 @@
   "inputs": {"controlRole":"combo_box","entryIndex":1,"entryText":"消耗品"},
   "steps": [
     {"method":"ui.find","params":{"role":{"$ref":"controlRole"},"visible":true,"enabled":true},"capture":{"textListNode":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"select_entry_text","node":{"$ref":"textListNode"},"text":{"$ref":"entryText"}}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/selectedIndex","equals":{"$ref":"entryIndex"}}]},
+    {"method":"biz","params":["act","ui.select_entry_text",{"node":{"$ref":"textListNode"},"text":{"$ref":"entryText"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"},{"path":"/receipt/detail/selectedIndex","equals":{"$ref":"entryIndex"}}]},
     {"method":"ui.wait","params":{"id":{"$ref":"textListNode"},"match":{"value":{"selectedIndex":{"$ref":"entryIndex"}}},"timeoutMs":2000},"assert":[{"path":"/node/id","equals":{"$ref":"textListNode"}}]}
   ]
 }

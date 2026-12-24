@@ -1,5 +1,4 @@
 use crate::{client_log::ClientLog, roster::Binding, S9a5Driver};
-use driver_dnf::DnfAdapter;
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
@@ -36,6 +35,24 @@ pub static ClientPatchPluginVersion: Version = Version {
 };
 
 static WORKER: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
+
+// Own the filter before spawning. A failed spawn drops the unstarted closure,
+// and a failed pipe setup, normal return or unwind drops it on the worker.
+struct StartupProtection;
+
+impl Drop for StartupProtection {
+    fn drop(&mut self) {
+        quiet_launch::window::release();
+    }
+}
+
+fn protected_worker(serve: impl FnOnce()) -> impl FnOnce() {
+    let protection = StartupProtection;
+    move || {
+        let _protection = protection;
+        serve();
+    }
+}
 
 fn executable_matches() -> io::Result<bool> {
     let mut exe = File::open(std::env::current_exe()?)?;
@@ -79,8 +96,12 @@ pub extern "C" fn ClientPatchPluginInit() -> i32 {
         unsafe { SetLastError(ERROR_DLL_INIT_FAILED) };
         return 0;
     };
-    if worker.is_some() {
-        return 1;
+    if let Some(handle) = worker.as_ref() {
+        if !handle.is_finished() {
+            return 1;
+        }
+        unsafe { SetLastError(ERROR_DLL_INIT_FAILED) };
+        return 0;
     }
     if !executable_matches().unwrap_or(false) || !host_matches() {
         unsafe { SetLastError(ERROR_REVISION_MISMATCH) };
@@ -93,32 +114,56 @@ pub extern "C" fn ClientPatchPluginInit() -> i32 {
     let endpoint = format!(r"\\.\pipe\game-driver-{}", std::process::id());
     match thread::Builder::new()
         .name("game-driver-s9a5".into())
-        .spawn(move || {
-            let driver = S9a5Driver {
-                menu_button: None,
-                hud_menu: None,
-                hud_epoch: 0,
-                awakening_notice: None,
-                pending_learning: None,
-                learning_sequence: 0,
-                room: Default::default(),
-                training: Default::default(),
-                client_log: ClientLog::open(),
-                roster: Binding::resolve(),
-            };
-            if let Err(error) = automation_runtime::serve(&endpoint, DnfAdapter(driver)) {
+        .spawn(protected_worker(move || {
+            let driver = S9a5Driver::new(ClientLog::open(), Binding::resolve());
+            if let Err(error) =
+                automation_runtime::serve(&endpoint, crate::modules::assemble(driver))
+            {
                 eprintln!("S9A5 driver endpoint stopped: {error}");
             }
-        }) {
+        })) {
         Ok(handle) => {
             quiet_audio::start();
             *worker = Some(handle);
             1
         }
         Err(_) => {
-            quiet_launch::window::release();
             unsafe { SetLastError(ERROR_DLL_INIT_FAILED) };
             0
         }
+    }
+}
+
+#[test]
+fn startup_cleanup_covers_unstarted_and_finished_workers() {
+    use quiet_launch::window::{install, startup_state, StartupState};
+
+    for run in [false, true] {
+        assert!(install());
+        let before = startup_state();
+        let worker = protected_worker(move || {
+            let expected = if before == StartupState::Disabled {
+                ("disabled", false)
+            } else {
+                ("active", true)
+            };
+            for _ in 0..2 {
+                let window = crate::window::snapshot(None, None, false);
+                assert_eq!(window["quietStartupState"], expected.0);
+                assert_eq!(window["quietStartupActive"], expected.1);
+                assert_eq!(startup_state(), before);
+            }
+        });
+        if run {
+            thread::spawn(worker).join().unwrap();
+        } else {
+            drop(worker);
+        }
+        let expected = match before {
+            StartupState::Disabled => StartupState::Disabled,
+            StartupState::Active { .. } => StartupState::Released,
+            other => panic!("unexpected startup state: {other:?}"),
+        };
+        assert_eq!(startup_state(), expected);
     }
 }

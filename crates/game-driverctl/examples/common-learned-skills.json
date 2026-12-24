@@ -1,7 +1,7 @@
 {
-  "inputs": {"learnedSkillsExtension":"REPLACE_WITH_ADVERTISED_EXTENSION_learned_skills","learnedSkillId":511,"expectedLearnedLevel":1},
+  "inputs": {"learnedSkillId":511,"expectedLearnedLevel":1},
   "steps": [
-    {"method":"extension","params":{"name":{"$ref":"learnedSkillsExtension"},"args":{"skillId":{"$ref":"learnedSkillId"}}},"capture":{"learnedOwner":"/character"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/skills/0/skillId","equals":{"$ref":"learnedSkillId"}},{"path":"/skills/0/learnedLevel","equals":{"$ref":"expectedLearnedLevel"}},{"path":"/skills/0/slots","equals":[]}]},
+    {"method":"biz","params":["query","skill.learned_list",{"skillId":{"$ref":"learnedSkillId"}},"--contract-version","1.0"],"capture":{"learnedOwner":"/value/character"},"assert":[{"path":"/value/status","equals":"loaded"},{"path":"/value/skills/0/skillId","equals":{"$ref":"learnedSkillId"}},{"path":"/value/skills/0/learnedLevel","equals":{"$ref":"expectedLearnedLevel"}},{"path":"/value/skills/0/slots","equals":[]}]},
     {"method":"panel.read","params":{"panel":"skillbar","match":{"skillId":{"$ref":"learnedSkillId"}},"fields":["skillId"]},"assert":[{"path":"/status","equals":"loaded"},{"path":"/character","equals":{"$ref":"learnedOwner"}},{"path":"/slots","equals":[]}]}
   ]
 }

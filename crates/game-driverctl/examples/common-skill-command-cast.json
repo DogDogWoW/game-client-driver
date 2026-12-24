@@ -1,8 +1,8 @@
 {
-  "inputs": {"learnedSkillsExtension":"REPLACE_WITH_ADVERTISED_EXTENSION_learned_skills","manualSkillId":511,"manualSkillPage":0,"expectedCommandKeys":[9,4]},
+  "inputs": {"manualSkillId":511,"manualSkillPage":0,"expectedCommandKeys":[9,4]},
   "steps": [
-    {"method":"extension","params":{"name":{"$ref":"learnedSkillsExtension"},"args":{"skillId":{"$ref":"manualSkillId"}}},"capture":{"commandOwner":"/character"},"assert":[{"path":"/status","equals":"loaded"},{"path":"/page","equals":{"$ref":"manualSkillPage"}},{"path":"/skills/0/skillId","equals":{"$ref":"manualSkillId"}},{"path":"/skills/0/slots","equals":[]},{"path":"/skills/0/commandKeys","equals":{"$ref":"expectedCommandKeys"}},{"path":"/skills/0/cooldownMs","equals":0},{"path":"/skills/0/cooldownReady","equals":true}]},
+    {"method":"biz","params":["query","skill.learned_list",{"skillId":{"$ref":"manualSkillId"}},"--contract-version","1.0"],"capture":{"commandOwner":"/value/character"},"assert":[{"path":"/value/status","equals":"loaded"},{"path":"/value/page","equals":{"$ref":"manualSkillPage"}},{"path":"/value/skills/0/skillId","equals":{"$ref":"manualSkillId"}},{"path":"/value/skills/0/slots","equals":[]},{"path":"/value/skills/0/commandKeys","equals":{"$ref":"expectedCommandKeys"}},{"path":"/value/skills/0/cooldownMs","equals":0},{"path":"/value/skills/0/cooldownReady","equals":true}]},
     {"include":"common-manual-skill-events.json"},
-    {"method":"extension","params":{"name":{"$ref":"learnedSkillsExtension"},"args":{"skillId":{"$ref":"manualSkillId"}}},"assert":[{"path":"/character","equals":{"$ref":"commandOwner"}},{"path":"/page","equals":{"$ref":"manualSkillPage"}},{"path":"/skills/0/commandKeys","equals":{"$ref":"expectedCommandKeys"}},{"path":"/skills/0/cooldownMs","equals":0},{"path":"/skills/0/cooldownReady","equals":true}]}
+    {"method":"biz","params":["query","skill.learned_list",{"skillId":{"$ref":"manualSkillId"}},"--contract-version","1.0"],"assert":[{"path":"/value/character","equals":{"$ref":"commandOwner"}},{"path":"/value/page","equals":{"$ref":"manualSkillPage"}},{"path":"/value/skills/0/commandKeys","equals":{"$ref":"expectedCommandKeys"}},{"path":"/value/skills/0/cooldownMs","equals":0},{"path":"/value/skills/0/cooldownReady","equals":true}]}
   ]
 }

@@ -1,8 +1,8 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"panel.wait","params":{"panel":"avatar","matchSlots":{"worn:hat":{"itemId":100006},"bag:0":{"itemId":100005}},"fields":["itemId"],"timeoutMs":0},"assert":[{"path":"/matched","equals":false},{"path":"/snapshot/slots/0/itemId","equals":100005}]},
-    {"method":"extension","params":{"name":"mock.equip_avatar","args":{}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"biz","params":["act","fixture.equip_avatar",{},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":true}]},
     {"include":"common-avatar-swap-confirmation.json"},
     {"method":"panel.wait","params":{"panel":"avatar","matchSlots":{"worn:hat":{"itemId":100006},"bag:0":{"itemId":100006}},"fields":["itemId"],"timeoutMs":0},"assert":[{"path":"/matched","equals":false},{"path":"/snapshot/slots/1/itemId","equals":100005}]}
   ]

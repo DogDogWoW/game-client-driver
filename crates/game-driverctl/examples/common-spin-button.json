@@ -3,8 +3,8 @@
   "steps": [
     {"method":"ui.find","params":{"role":"spin_button","visible":true,"enabled":true},"capture":{"spinNode":"/0/id"}},
     {"method":"ui.read","params":{"nodeId":{"$ref":"spinNode"}},"assert":[{"path":"/range/min","equals":{"$ref":"rangeMin"}},{"path":"/range/max","equals":{"$ref":"rangeMax"}},{"path":"/value","equals":{"$ref":"initialValue"}}]},
-    {"method":"act","params":{"action":{"kind":"set_value","node":{"$ref":"spinNode"},"value":{"$ref":"nextValue"}}},"assert":[{"path":"/status","equals":"observed"}]},
-    {"method":"act","params":{"action":{"kind":"set_value","node":{"$ref":"spinNode"},"value":{"$ref":"invalidValue"}}},"expect_error":"invalid_input"},
+    {"method":"biz","params":["act","ui.set_value",{"node":{"$ref":"spinNode"},"value":{"$ref":"nextValue"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"}]},
+    {"method":"biz","params":["act","ui.set_value",{"node":{"$ref":"spinNode"},"value":{"$ref":"invalidValue"}},"--contract-version","1.0"],"expect_error":"invalid_input"},
     {"method":"ui.read","params":{"nodeId":{"$ref":"spinNode"}},"assert":[{"path":"/value","equals":{"$ref":"nextValue"}}]}
   ]
 }

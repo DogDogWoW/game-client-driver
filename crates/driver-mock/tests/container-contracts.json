@@ -1,0 +1,331 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "inventory",
+      "type": "query",
+      "id": "inventory.slots",
+      "contractVersion": "1.0",
+      "description": "读取指定逻辑容器的原格号和实际物品读数。未指定时读取主背包 main，按实际范围区分占用、空和不可读。",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "container": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "value",
+          "scope",
+          "complete"
+        ],
+        "properties": {
+          "value": {
+            "type": "object",
+            "required": [
+              "container",
+              "slots"
+            ],
+            "properties": {
+              "container": {
+                "type": "string",
+                "minLength": 1
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "slot",
+                    "occupancy"
+                  ],
+                  "properties": {
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "occupancy": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "empty",
+                        "occupied"
+                      ]
+                    },
+                    "instanceId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "count": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "itemId": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "scope": {
+            "type": "object"
+          },
+          "complete": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "module": "inventory",
+      "type": "query",
+      "id": "inventory.containers",
+      "contractVersion": "1.0",
+      "description": "枚举当前角色已接入的持有容器。按稳定的 container 键区分。slotRange 是可寻址原格号范围，capacity 仅在实际读取时返回。main 与其分类视图不得重复计数。",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "value",
+          "scope",
+          "complete"
+        ],
+        "properties": {
+          "value": {
+            "type": "object",
+            "required": [
+              "containers"
+            ],
+            "properties": {
+              "containers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "container"
+                  ],
+                  "properties": {
+                    "container": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "subpage": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "slotRange": {
+                      "type": "object",
+                      "properties": {
+                        "minimum": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "maximum": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "capacity": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "scope": {
+            "type": "object"
+          },
+          "complete": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "module": "equipment",
+      "type": "query",
+      "id": "equipment.slots",
+      "contractVersion": "1.0",
+      "description": "读取穿戴组内按语义部位命名的槽位和实际物品读数，未指定时读取普通装备组 equipment。",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "group": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "value",
+          "scope",
+          "complete"
+        ],
+        "properties": {
+          "value": {
+            "type": "object",
+            "required": [
+              "parts",
+              "slots"
+            ],
+            "properties": {
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "part",
+                    "occupancy"
+                  ],
+                  "properties": {
+                    "part": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "occupancy": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "empty",
+                        "occupied"
+                      ]
+                    },
+                    "instanceId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "count": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "itemId": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "equipped": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "scope": {
+            "type": "object"
+          },
+          "complete": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "module": "equipment",
+      "type": "query",
+      "id": "equipment.parts",
+      "contractVersion": "1.0",
+      "description": "读取穿戴组的语义部位集合。默认普通装备组 equipment，新增部位保留原名，不依赖部位数量或排列。",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "group": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "value",
+          "scope",
+          "complete"
+        ],
+        "properties": {
+          "value": {
+            "type": "object",
+            "required": [
+              "group",
+              "parts"
+            ],
+            "properties": {
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "scope": {
+            "type": "object"
+          },
+          "complete": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  ]
+}

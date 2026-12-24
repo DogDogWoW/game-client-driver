@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "combat",
+      "type": "query",
+      "id": "combat.room_enemies",
+      "contractVersion": "1.0",
+      "description": "按场次、地图和访房代次读取敌人存活、位置和结算状态。可请求修炼场职业对象，缺失时保留未知。",
+      "params": {"type":"object","required":["expectedRunId","expectedMapIndex","expectedVisitId"],"properties":{"expectedRunId":{"type":"integer","minimum":1},"expectedMapIndex":{"type":"integer","minimum":1,"maximum":4294967295},"expectedVisitId":{"type":"integer","minimum":1},"includeCareerObjects":{"type":"boolean"}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["character","dungeonId","runId","mapIndex","visitId","revision","coverage","aliveCount","enemies"],"properties":{"character":{"type":"string","minLength":1},"dungeonId":{"type":"integer","minimum":1},"runId":{"type":"integer","minimum":1},"mapIndex":{"type":"integer","minimum":1},"visitId":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":0},"coverage":{"type":"string","enum":["complete","partial"]},"aliveCount":{"type":["integer","null"]},"actorCareer":{"type":["object","null"],"required":["job","grow"],"properties":{"job":{"type":"integer","minimum":0},"grow":{"type":"integer","minimum":0}}},"enemies":{"type":"array","items":{"type":"object","required":["enemyId","position","status","settlement"],"properties":{"enemyId":{"type":"string","minLength":1},"position":{"type":["object","null"],"required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"status":{"type":"string","enum":["alive","dead","unknown"]},"settlement":{"type":"string","enum":["unknown","confirmed"]}}},"maxItems":128}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "combat",
+      "type": "query",
+      "id": "combat.vigilante_state",
+      "contractVersion": "1.0",
+      "description": "读取支持的普通房间内妖护使的职业状态、武器与技能冷却对照，不触发攻击。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["dungeonId","mapIndex","visit","actorCareer","weapon","vigilante","cooldown111Ms","combatActionState"],"properties":{"dungeonId":{"type":"integer","minimum":1},"mapIndex":{"type":"integer","minimum":1},"visit":{"type":"integer","minimum":1},"actorCareer":{"type":"object"},"weapon":{"type":["object","null"]},"vigilante":{"type":"object"},"cooldown111Ms":{"type":["integer","null"]},"combatActionState":{"type":["integer","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "combat",
+      "type": "action",
+      "id": "combat.cast_slot",
+      "contractVersion": "1.0",
+      "description": "按快捷栏或已配置的技能槽位进行一次输入。实际施放、命中和消耗按可用读数判断。",
+      "params": {"type":"object","additionalProperties":false,"required":["slot"],"properties":{"slot":{"type":"integer","minimum":0,"maximum":255}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}},
+      "reads": ["input.skill_bindings"]
+    },
+    {
+      "module": "combat",
+      "type": "action",
+      "id": "combat.cast_skill",
+      "contractVersion": "1.0",
+      "description": "按正整数技能编号和当前技能栏绑定进行一次输入，回执的证据以当前可读的施放记录为准。",
+      "params": {"type":"object","additionalProperties":false,"required":["skillId"],"properties":{"skillId":{"type":"integer","minimum":1,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}},
+      "reads": ["input.skill_bindings"]
+    }
+  ]
+}

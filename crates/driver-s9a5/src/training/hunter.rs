@@ -118,7 +118,8 @@ pub(super) fn buff115(base: usize, actor: (usize, usize)) -> Value {
     use crate::native::read_into;
     let hud = || crate::skill_bar::hud(base).map(|(_, hud)| hud);
     let effect = effect_layout(base).and_then(|_| status(base, actor, actor.0, 0x85a));
-    let rows = if read(base + 0x4b52573) == Some(*b"\x48\x8d\xb9\x28\x27\x00\x00\x41\xbe\x2d\x00\x00\x00")
+    let rows = if read(base + 0x4b52573)
+        == Some(*b"\x48\x8d\xb9\x28\x27\x00\x00\x41\xbe\x2d\x00\x00\x00")
         && read(base + 0x4b52598) == Some(*b"\x48\x81\xc3\xa8\x00\x00\x00")
         && read(base + 0x4b36130) == Some(*b"\x89\x47\x20")
         && read(base + 0x4b36158) == Some(*b"\x89\x47\x60")
@@ -131,20 +132,28 @@ pub(super) fn buff115(base: usize, actor: (usize, usize)) -> Value {
         && read(base + 0x4af9645) == Some(*b"\x48\x8b\x46\x10")
     {
         hud().and_then(|root| {
-            let rows = driver_dnf::training_buff::rows(read_into, root + 0x2718, 45, effect.flatten())?;
+            let rows =
+                dnf_native::training_buff::rows(read_into, root + 0x2718, 45, effect.flatten())?;
             (hud()? == root).then_some(rows)
         })
-    } else { None };
-    let icon = if read(base + 0x4af95bf) == Some(*b"\x45\x8b\x41\x64\x41\x8b\x51\x60\x33\xc9\xe8\x22\x31\x85\x00")
+    } else {
+        None
+    };
+    let icon = if read(base + 0x4af95bf)
+        == Some(*b"\x45\x8b\x41\x64\x41\x8b\x51\x60\x33\xc9\xe8\x22\x31\x85\x00")
         && read(base + 0x534c762) == Some(*b"\xe9\x39\x4e\x01\x00")
-        && read(base + 0x5361792) == Some(*b"\x49\x8d\x8c\x24\x00\x45\x61\x0c\x48\x8d\x0c\xc1\xe8\x2d\xa4\xb0\xff")
+        && read(base + 0x5361792)
+            == Some(*b"\x49\x8d\x8c\x24\x00\x45\x61\x0c\x48\x8d\x0c\xc1\xe8\x2d\xa4\xb0\xff")
         && read(base + 0x5360c6e) == Some(*b"\x48\x8d\x8b\xa8\x00\x00\x00")
-        && read(base + 0x5357732) == Some(*b"\x4d\x8d\xbc\x24\xf5\x00\x00\x00\x49\xc1\xe7\x04\x4c\x03\xff")
+        && read(base + 0x5357732)
+            == Some(*b"\x4d\x8d\xbc\x24\xf5\x00\x00\x00\x49\xc1\xe7\x04\x4c\x03\xff")
         && read(base + 0x535774f) == Some(*b"\x4c\x8d\x87\x98\x0f\x00\x00")
         && read(base + 0x535777a) == Some(*b"\x4e\x63\x84\xa7\xe0\x0f\x00\x00")
     {
-        driver_dnf::training_buff::icon(read_into, base + 0xc614500, 0xff8)
-    } else { None };
+        dnf_native::training_buff::icon(read_into, base + 0xc614500, 0xff8)
+    } else {
+        None
+    };
     json!({"effect115":effect115(base, actor),"rows":rows,"icon":icon})
 }
 
@@ -154,34 +163,50 @@ pub(super) fn claw135(base: usize, actor: (usize, usize)) -> Option<Value> {
     if read(base + 0x396def)? != *b"\xc7\x80\xb8\x03\x00\x00\x11\x00\x00\x00"
         || read(base + 0x504df50)? != *b"\x48\x8d\x8f\x20\x07\x00\x00"
         || read(base + 0x63dcc7b)? != *b"\x8b\x16\x41\x89\x56\x78"
-    { return None; }
+    {
+        return None;
+    }
     let filter = match status(base, actor, actor.0, 0x86e)? {
         Some(fx) => json!({"mode":word(fx + 0x3b8)?, "durationMs":word(fx + 0x3bc)?}),
         None => Value::Null,
     };
     let shader = usize::from_le_bytes(read(actor.0.checked_add(0x720)?)?);
-    let gray = shader != 0 && pointer(shader)? == base + 0x9b670c8
-        && word(shader.checked_add(0x78)?)? == 26 && read(actor.0.checked_add(0x730)?)? == [1u8];
+    let gray = shader != 0
+        && pointer(shader)? == base + 0x9b670c8
+        && word(shader.checked_add(0x78)?)? == 26
+        && read(actor.0.checked_add(0x730)?)? == [1u8];
     let rate = if gray {
         let start = pointer(shader.checked_add(0x120)?)?;
-        if start.checked_add(4)? != pointer(shader.checked_add(0x128)?)? { return None; }
+        if start.checked_add(4)? != pointer(shader.checked_add(0x128)?)? {
+            return None;
+        }
         Some(f32::from_le_bytes(read(start)?))
-    } else { None };
+    } else {
+        None
+    };
     Some(json!({"filter":filter, "grayColourize":gray, "rate":rate}))
 }
 
 // Native icon registration metadata, independent of pixels on screen.
 pub(super) fn effect115(base: usize, actor: (usize, usize)) -> Option<Value> {
     effect_layout(base)?;
-    if read(base + 0x53b907e)? != *b"\x89\x91\xdc\x01\x00\x00\x44\x89\x81\xe0\x01\x00\x00\x44\x89\x89\xe4\x01\x00\x00"
+    if read(base + 0x53b907e)?
+        != *b"\x89\x91\xdc\x01\x00\x00\x44\x89\x81\xe0\x01\x00\x00\x44\x89\x89\xe4\x01\x00\x00"
         || read(base + 0x53b9096)? != *b"\x89\x81\xe8\x01\x00\x00\xc6\x81\x10\x04\x00\x00\x01"
-    { return None; }
+    {
+        return None;
+    }
     let Some(effect) = status(base, actor, actor.0, 0x85a)? else {
         return Some(json!({"active":false,"source":null,"iconFlag":null}));
     };
     let data = read::<16>(effect.checked_add(0x1dc)?)?;
-    let [flag @ 0..=1] = read(effect.checked_add(0x410)?)? else { return None };
-    let source: Vec<_> = data.chunks_exact(4).map(|v| i32::from_le_bytes(v.try_into().unwrap())).collect();
+    let [flag @ 0..=1] = read(effect.checked_add(0x410)?)? else {
+        return None;
+    };
+    let source: Vec<_> = data
+        .chunks_exact(4)
+        .map(|v| i32::from_le_bytes(v.try_into().unwrap()))
+        .collect();
     Some(json!({"active":true,"source":source,"iconFlag":flag}))
 }
 
@@ -197,7 +222,9 @@ pub(super) fn protection(base: usize, actor: (usize, usize)) -> Option<Option<u3
     {
         return None;
     }
-    let Some(effect) = status(base, actor, actor.0, 0x3c4)? else { return Some(None) };
+    let Some(effect) = status(base, actor, actor.0, 0x3c4)? else {
+        return Some(None);
+    };
     Some(Some(word(effect.checked_add(0xb0)?)?))
 }
 

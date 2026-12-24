@@ -50,12 +50,18 @@ try {
     }
     ./scripts/check-repository.ps1
     ./scripts/check-architecture.ps1
-    python -B scripts/check_driver_interface_reference.py --driver s9a5
+    foreach ($driver in @('s9a5', 's5a3')) {
+        python -B scripts/check_driver_interface_reference.py --driver $driver
+    }
 
     cargo build @cargoArgs -p game-driverctl -p driver-mock -p driver-signal-garden -p driver-s9a5
     cargo build @commonArgs --target $x86Target -p driver-s5a3
-    cargo test @cargoArgs -p automation-runtime --lib public_agent_api_negotiates
-    cargo test @cargoArgs -p driver-s9a5 --lib
+    $test = 'tests::public_agent_api_negotiates_without_pinning_driver_release'
+    $report = cargo test @cargoArgs -p automation-runtime --lib $test -- --exact
+    $report
+    if ($report -notcontains "test $test ... ok") { throw 'Public protocol test did not run.' }
+    cargo test @cargoArgs -p automation-runtime --test generic_transport
+    cargo test @cargoArgs -p driver-contract -p driver-dnf-core -p driver-mock -p game-driverctl -p driver-s9a5 -p driver-s5a3 --lib --tests
     $bin = Join-Path (Join-Path $env:CARGO_TARGET_DIR $target) 'release'
     $x86Bin = Join-Path (Join-Path $env:CARGO_TARGET_DIR $x86Target) 'release'
     $packArgs = @('--bin', $bin, '--bin-x86', $x86Bin, '--output', $destination, '--tag', $Tag, '--repository', $Repository)

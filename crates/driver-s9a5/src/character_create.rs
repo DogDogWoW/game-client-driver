@@ -1,13 +1,12 @@
+use crate::modules::unknown;
 use crate::{
     game_menu::{active_popup, popup_binding, popup_range},
     native::{pointer, read},
-    roster::Binding,
+    roster::{reference, Binding},
     window_thread,
 };
-use driver_dnf::{ApiVersion, DriverError, DriverResult, Extension};
-use serde::Deserialize;
-use serde_json::{Value, json};
-pub(crate) const EXTENSION: &str = "s9a5.character_create";
+use driver_api::{DriverError, DriverResult};
+use serde_json::{json, Value};
 
 const ARCHER: u32 = 16;
 const MODULE_MANAGER: usize = 0xC59_8F58;
@@ -28,30 +27,6 @@ const POPUP_TABLE: usize = 0x9A7_3090;
 const POPUP_UPDATE: usize = 0x5C4_3EC0;
 const POPUP_ACCEPT: usize = 0x5C4_25B0;
 const CLICKED_CONTROL: usize = 0xC08_C2A0;
-
-#[derive(Deserialize)]
-#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
-enum Request {
-    Inspect,
-    Prepare { name: String, job: u32 },
-    OpenConfirmation { name: String, job: u32 },
-    Submit { name: String, job: u32, grow: u32 },
-}
-
-pub(crate) fn capability() -> Extension {
-    Extension {
-        name: EXTENSION.into(),
-        version: ApiVersion::V1,
-        params: json!({"type":"object","additionalProperties":false,"required":["step"],
-        "properties":{
-            "step":{"enum":["inspect","prepare","open_confirmation","submit"]},
-            "name":{"type":"string","pattern":"^[A-Za-z0-9]{4,12}$"},
-            "job":{"const":ARCHER},
-            "grow":{"const":0}
-        }}),
-        result: json!({"type":"object","required":["namePanelOpen","confirmationOpen","pending"]}),
-    }
-}
 
 fn native_binding() -> Option<usize> {
     let base = popup_binding()?;
@@ -106,23 +81,35 @@ fn form(base: usize, roster: Binding) -> DriverResult<(usize, usize, usize)> {
     Ok((module, pane, editor))
 }
 
+fn confirmation_open(base: usize) -> Option<bool> {
+    let (first, end) = popup_range(base, POPUP)?;
+    if first == end {
+        Some(false)
+    } else {
+        active_popup(base, POPUP, POPUP_TABLE).map(|_| true)
+    }
+}
+
 fn state(base: usize, module: usize, pane: usize) -> Value {
     json!({
         "job": u32_at(module + 0x1204),
         "creationMode": u32_at(module + 0x1a8),
         "namePanelOpen": read::<1>(pane + 0xc0).map(|flag| flag == [1]),
-        "createButtonReady": pointer(module + CREATE_BUTTON).is_some_and(|button|
-            pointer(button) == Some(base + BUTTON_TABLE) && read::<2>(button + 0xc0) == Some([1, 1])),
-        "confirmationOpen": active_popup(base, POPUP, POPUP_TABLE).is_some(),
+        "createButtonReady": pointer(module + CREATE_BUTTON).filter(|&button|pointer(button)==Some(base+BUTTON_TABLE))
+            .and_then(|button| read::<2>(button+0xc0)).map(|flags|flags==[1,1]),
+        "confirmationOpen": confirmation_open(base),
         "pending": read::<1>(module + 0x1201).map(|flag| flag == [1]),
     })
 }
 
+pub(crate) fn valid_name(name: &str, job: u32) -> bool {
+    job == ARCHER
+        && (4..=12).contains(&name.len())
+        && name.bytes().all(|c| c.is_ascii_alphanumeric())
+}
+
 fn encoded_name(name: &str, job: u32) -> DriverResult<Vec<u16>> {
-    if job != ARCHER
-        || !(4..=12).contains(&name.len())
-        || !name.bytes().all(|c| c.is_ascii_alphanumeric())
-    {
+    if !valid_name(name, job) {
         return Err(DriverError::new(
             "invalid_params",
             "Use Archer job 16 and a 4–12 character ASCII letter or digit name",
@@ -199,124 +186,205 @@ fn click_confirmation(base: usize, popup: usize, job: u32) -> DriverResult<()> {
         dispatch(popup);
         click.write(previous);
     }
+    if u32_at(base + CLICKED_CONTROL) != Some(previous) {
+        return Err(unknown(
+            "Character creation was dispatched but control restoration was not confirmed",
+        ));
+    }
     Ok(())
 }
 
-pub(crate) fn run(roster: Binding, args: Value) -> DriverResult<Value> {
-    let args: Request = serde_json::from_value(args).map_err(|_| {
-        DriverError::new(
-            "invalid_params",
-            "Invalid S9A5 character creation parameters",
-        )
-    })?;
+fn form_reference(epoch: u64, base: usize, module: usize, pane: usize, editor: usize) -> String {
+    reference(
+        "creation",
+        epoch,
+        (module, pane, editor, active_popup(base, POPUP, POPUP_TABLE)),
+    )
+}
+
+pub(crate) fn inspect(roster: Binding, epoch: u64) -> DriverResult<Value> {
     window_thread::call(move || {
         let base = native_binding().ok_or_else(unavailable)?;
         let (module, pane, editor) = form(base, roster)?;
-        if matches!(args, Request::Inspect) {
-            return Ok(state(base, module, pane));
+        let mut value = state(base, module, pane);
+        value["windowRef"] = json!(form_reference(epoch, base, module, pane, editor));
+        value["validationNotice"] = json!(name_notice_open(base));
+        Ok(value)
+    })
+}
+
+pub(crate) struct Target {
+    pub window_ref: String,
+    pub name: String,
+    pub job: u32,
+}
+
+fn change(
+    roster: Binding,
+    epoch: u64,
+    target: Target,
+    write: impl FnOnce(usize, usize, usize, usize, u32, Vec<u16>) -> DriverResult<&'static str>
+        + Send
+        + 'static,
+) -> DriverResult<Value> {
+    let name = encoded_name(&target.name, target.job)?;
+    window_thread::call(move || {
+        let base = native_binding().ok_or_else(unavailable)?;
+        let (module, pane, editor) = form(base, roster)?;
+        if form_reference(epoch, base, module, pane, editor) != target.window_ref
+            || read(module + 0x1201) != Some([0])
+        {
+            return Err(stale("The creation form changed or a request is pending"));
         }
-        if read(module + 0x1201) != Some([0]) {
-            return Err(stale("A S9A5 character creation request is already pending"));
+        let status = write(base, module, pane, editor, target.job, name)?;
+        if current_module(base) != Some(module) || pointer(module + 0x11a0) != Some(pane) {
+            return Err(unknown("The creation form changed after dispatch"));
         }
-        let status = match args {
-            Request::Inspect => unreachable!(),
-            Request::Prepare { name, job } => {
-                let name = encoded_name(&name, job)?;
-                if popup_range(base, POPUP).is_some_and(|(begin, end)| begin != end) {
-                    return Err(stale(
-                        "A S9A5 character creation confirmation is already open",
-                    ));
-                }
-                let choose_job: unsafe extern "system" fn(usize, u32) =
-                    unsafe { std::mem::transmute(base + SET_JOB) };
-                let enter_creation: unsafe extern "system" fn(usize, u32) =
-                    unsafe { std::mem::transmute(base + SET_CREATE_MODE) };
-                let open_name: unsafe extern "system" fn(usize) =
-                    unsafe { std::mem::transmute(base + OPEN_NAME) };
-                let set_name: unsafe extern "system" fn(usize, *const u16) =
-                    unsafe { std::mem::transmute(base + SET_NAME) };
-                let check_name: unsafe extern "system" fn(*const u16) =
-                    unsafe { std::mem::transmute(base + CHECK_NAME) };
-                unsafe {
-                    enter_creation(module, 1);
-                    choose_job(module, job);
-                    open_name(module);
-                }
-                if form(base, roster)? != (module, pane, editor)
-                    || read(pane + 0xc0) != Some([1])
-                    || u32_at(module + 0x1a8) != Some(1)
-                    || u32_at(module + 0x1204) != Some(job)
-                {
-                    return Err(stale(
-                        "The native S9A5 name panel did not open for the requested job",
-                    ));
-                }
-                unsafe { set_name(editor, name.as_ptr()) };
-                if !matches_name(base, editor, &name) {
-                    return Err(stale(
-                        "The native S9A5 name field did not match the requested name",
-                    ));
-                }
-                unsafe { check_name(name.as_ptr()) };
-                "name_check_dispatched"
-            }
-            Request::OpenConfirmation { name, job } => {
-                let name = encoded_name(&name, job)?;
-                let enabled = pointer(module + CREATE_BUTTON).is_some_and(|button| {
-                    pointer(button) == Some(base + BUTTON_TABLE)
-                        && read::<2>(button + 0xc0) == Some([1, 1])
-                });
-                if read(pane + 0xc0) != Some([1])
-                    || read(module + 0x1200) != Some([0])
-                    || u32_at(module + 0x1a8) != Some(1)
-                    || u32_at(module + 0x1204) != Some(job)
-                    || !enabled
-                    || !matches_name(base, editor, &name)
-                    || name_notice_open(base) != Some(false)
-                    || active_popup(base, POPUP, POPUP_TABLE).is_some()
-                {
-                    return Err(stale(
-                        "Finish the S9A5 name check and dismiss its notice first",
-                    ));
-                }
-                let open: unsafe extern "system" fn(usize) =
-                    unsafe { std::mem::transmute(base + OPEN_CONFIRMATION) };
-                // Same native confirmation transition as a successful name validation.
-                unsafe { open(module) };
-                if !confirmed_name(module, &name) || confirmation(base, job).is_none() {
-                    return Err(stale("S9A5 did not open the confirmed creation form"));
-                }
-                "creation_confirmation_open"
-            }
-            Request::Submit { name, job, grow } => {
-                let name = encoded_name(&name, job)?;
-                if grow != 0 {
-                    return Err(DriverError::new(
-                        "invalid_params",
-                        "Create a base Archer with grow zero",
-                    ));
-                }
-                if u32_at(module + 0x1204) != Some(job) || !confirmed_name(module, &name) {
-                    return Err(stale(
-                        "The native S9A5 creation form no longer matches the requested character",
-                    ));
-                }
-                let popup = confirmation(base, job)
-                    .filter(|&popup| matches_text(popup + 0x550, &name))
-                    .ok_or_else(|| {
-                        stale("Wait for the native S9A5 character creation confirmation")
-                    })?;
-                click_confirmation(base, popup, job)?;
-                if read(module + 0x1201) != Some([1]) {
-                    return Err(stale(
-                        "The native S9A5 confirmation did not dispatch character creation",
-                    ));
-                }
-                "create_dispatched"
-            }
-        };
         let mut result = state(base, module, pane);
         result["status"] = json!(status);
+        result["dispatched"] = json!(true);
         Ok(result)
     })
+}
+
+pub(crate) fn prepare(roster: Binding, epoch: u64, target: Target) -> DriverResult<Value> {
+    change(
+        roster,
+        epoch,
+        target,
+        move |base, module, pane, editor, job, name| {
+            if confirmation_open(base) != Some(false) {
+                return Err(stale(
+                    "A S9A5 character creation confirmation is already open",
+                ));
+            }
+            let choose_job: unsafe extern "system" fn(usize, u32) =
+                unsafe { std::mem::transmute(base + SET_JOB) };
+            let enter_creation: unsafe extern "system" fn(usize, u32) =
+                unsafe { std::mem::transmute(base + SET_CREATE_MODE) };
+            let open_name: unsafe extern "system" fn(usize) =
+                unsafe { std::mem::transmute(base + OPEN_NAME) };
+            let set_name: unsafe extern "system" fn(usize, *const u16) =
+                unsafe { std::mem::transmute(base + SET_NAME) };
+            let check_name: unsafe extern "system" fn(*const u16) =
+                unsafe { std::mem::transmute(base + CHECK_NAME) };
+            unsafe {
+                enter_creation(module, 1);
+                choose_job(module, job);
+                open_name(module);
+            }
+            if form(base, roster).ok() != Some((module, pane, editor))
+                || read(pane + 0xc0) != Some([1])
+                || u32_at(module + 0x1a8) != Some(1)
+                || u32_at(module + 0x1204) != Some(job)
+            {
+                return Err(unknown(
+                    "The native S9A5 name panel did not open for the requested job",
+                ));
+            }
+            unsafe { set_name(editor, name.as_ptr()) };
+            if !matches_name(base, editor, &name) {
+                return Err(unknown(
+                    "The native S9A5 name field did not match the requested name",
+                ));
+            }
+            unsafe { check_name(name.as_ptr()) };
+            Ok("name_check_dispatched")
+        },
+    )
+}
+
+pub(crate) fn open_confirmation(
+    roster: Binding,
+    epoch: u64,
+    target: Target,
+) -> DriverResult<Value> {
+    change(
+        roster,
+        epoch,
+        target,
+        |base, module, pane, editor, job, name| {
+            let enabled = pointer(module + CREATE_BUTTON).is_some_and(|button| {
+                pointer(button) == Some(base + BUTTON_TABLE)
+                    && read::<2>(button + 0xc0) == Some([1, 1])
+            });
+            if read(pane + 0xc0) != Some([1])
+                || read(module + 0x1200) != Some([0])
+                || u32_at(module + 0x1a8) != Some(1)
+                || u32_at(module + 0x1204) != Some(job)
+                || !enabled
+                || !matches_name(base, editor, &name)
+                || name_notice_open(base) != Some(false)
+                || confirmation_open(base) != Some(false)
+            {
+                return Err(stale(
+                    "Finish the S9A5 name check and dismiss its notice first",
+                ));
+            }
+            let open: unsafe extern "system" fn(usize) =
+                unsafe { std::mem::transmute(base + OPEN_CONFIRMATION) };
+            // Same native confirmation transition as a successful name validation.
+            unsafe { open(module) };
+            if !confirmed_name(module, &name) || confirmation(base, job).is_none() {
+                return Err(unknown(
+                    "Opening the creation confirmation was not observed",
+                ));
+            }
+            Ok("creation_confirmation_open")
+        },
+    )
+}
+
+fn submitted(pending: Option<[u8; 1]>) -> DriverResult<&'static str> {
+    if pending != Some([1]) {
+        return Err(unknown(
+            "Character creation was submitted without a confirmed pending flag",
+        ));
+    }
+    Ok("create_dispatched")
+}
+
+pub(crate) fn submit(
+    roster: Binding,
+    epoch: u64,
+    target: Target,
+    grow: u32,
+) -> DriverResult<Value> {
+    if grow != 0 {
+        return Err(DriverError::new(
+            "invalid_params",
+            "Only base Archer creation is supported",
+        ));
+    }
+    change(roster, epoch, target, |base, module, _, _, job, name| {
+        if u32_at(module + 0x1204) != Some(job) || !confirmed_name(module, &name) {
+            return Err(stale(
+                "The native S9A5 creation form no longer matches the requested character",
+            ));
+        }
+        let popup = confirmation(base, job)
+            .filter(|&popup| matches_text(popup + 0x550, &name))
+            .ok_or_else(|| stale("Wait for the native S9A5 character creation confirmation"))?;
+        click_confirmation(base, popup, job)?;
+        submitted(read(module + 0x1201))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s9a5_creation_validates_base_career_name_and_unknown_submission() {
+        for name in ["A123", "Z01234567891"] {
+            assert!(valid_name(name, 16));
+        }
+        for name in ["abc", "abcde12345678", "AB C", "名称AB"] {
+            assert!(!valid_name(name, 16));
+        }
+        assert!(!valid_name("A123", 17));
+        assert_eq!(submitted(None).unwrap_err().code, "OUTCOME_UNKNOWN");
+        assert_eq!(submitted(Some([0])).unwrap_err().code, "OUTCOME_UNKNOWN");
+        assert_eq!(submitted(Some([1])).unwrap(), "create_dispatched");
+    }
 }

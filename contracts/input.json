@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "input",
+      "type": "query",
+      "id": "input.key_bindings",
+      "contractVersion": "1.0",
+      "description": "读取引擎逻辑键到扫描码的映射。未就绪时返回原因。",
+      "params": {"type":"object","required":[],"properties":{"logicalIds":{"type":"array","items":{"type":"integer","minimum":0,"maximum":133}}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["status"],"properties":{"status":{"type":"string","enum":["ready","not_ready"]},"reason":{"type":"string"},"source":{"type":"string","minLength":1},"bindings":{"type":"array","items":{"type":"object"}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "input",
+      "type": "query",
+      "id": "input.action_binding",
+      "contractVersion": "1.0",
+      "description": "读取当前操作映射，bindingId 为一位大写字母与两位十进制数字。",
+      "params": {"type":"object","required":["bindingId"],"properties":{"bindingId":{"type":"string","minLength":3,"maxLength":3}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["bindingId","binding","source"],"properties":{"bindingId":{"type":"string","minLength":1},"binding":{"type":["object","null"]},"source":{"type":"string","minLength":1}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "input",
+      "type": "query",
+      "id": "input.movement_bindings",
+      "contractVersion": "1.0",
+      "description": "读取当前上下左右四方向绑定。未绑定方向保留空值。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["source","bindings"],"properties":{"source":{"type":"string","minLength":1},"bindings":{"type":"object","required":["up","down","left","right"],"properties":{"up":{"type":["object","null"]},"down":{"type":["object","null"]},"left":{"type":["object","null"]},"right":{"type":["object","null"]}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "input",
+      "type": "action",
+      "id": "input.move",
+      "contractVersion": "1.0",
+      "description": "在当前城镇或副本按指定方向移动。默认步行，跑动要求副本内有水平分量。输入释放后按可读位置判断是否移动。",
+      "params": {"type":"object","additionalProperties":false,"required":["direction","durationMs"],"properties":{"direction":{"type":"string","enum":["left","right","up","down","up_left","up_right","down_left","down_right"]},"durationMs":{"type":"integer","minimum":1,"maximum":2000},"gait":{"type":"string","enum":["walk","run"]}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}},
+      "reads": ["input.movement_bindings"]
+    },
+    {
+      "module": "input",
+      "type": "action",
+      "id": "input.press_key",
+      "contractVersion": "1.0",
+      "description": "按引擎键表索引发出一次客户端输入。调试观测环境按原生对话范围和按键限制执行。",
+      "params": {"type":"object","additionalProperties":false,"required":["engineKeyIndex","durationMs"],"properties":{"engineKeyIndex":{"type":"integer","minimum":0,"maximum":133},"durationMs":{"type":"integer","minimum":1,"maximum":2000}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"},"engineKeyIndex":{"type":"integer","minimum":0,"maximum":4294967295},"scanCode":{"type":"integer","minimum":0,"maximum":4294967295},"durationMs":{"type":"integer","minimum":1,"maximum":2000}}}}},
+      "reads": ["input.key_bindings"]
+    },
+    {
+      "module": "input",
+      "type": "action",
+      "id": "input.press_binding",
+      "contractVersion": "1.0",
+      "description": "按实时绑定发出一次客户端输入。绑定标识为一个大写字母和两位数字。",
+      "params": {"type":"object","additionalProperties":false,"required":["bindingId","durationMs"],"properties":{"bindingId":{"type":"string","minLength":3,"maxLength":3},"durationMs":{"type":"integer","minimum":1,"maximum":2000}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"},"engineKeyIndex":{"type":"integer","minimum":0,"maximum":4294967295},"scanCode":{"type":"integer","minimum":0,"maximum":4294967295},"durationMs":{"type":"integer","minimum":1,"maximum":2000}}}}},
+      "reads": ["input.action_binding"]
+    },
+    {
+      "module": "input",
+      "type": "action",
+      "id": "input.press_binding_chord",
+      "contractVersion": "1.0",
+      "description": "在已加载的副本房间按两个实时绑定进行组合输入。首键可提前给定帧数，默认零帧。跑动要求首键为水平移动并提前至少一帧。",
+      "params": {"type":"object","additionalProperties":false,"required":["bindingIds","durationMs"],"properties":{"bindingIds":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"string","minLength":3,"maxLength":3}},"durationMs":{"type":"integer","minimum":1,"maximum":2000},"leadFrames":{"type":"integer","minimum":0,"maximum":65535},"gait":{"type":"string","enum":["walk","run"]}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}},
+      "reads": ["input.action_binding"]
+    },
+    {
+      "module": "input",
+      "type": "action",
+      "id": "input.tap_key",
+      "contractVersion": "1.0",
+      "description": "按客户端当前键表轻按一个命名按键，持续 80 毫秒。按键发布、释放和业务效果分别判断。",
+      "params": {"type":"object","additionalProperties":false,"required":["key"],"properties":{"key":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}}}}}
+    }
+  ]
+}

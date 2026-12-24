@@ -1,5 +1,9 @@
-use super::driver::Inventory;
-use std::{mem::size_of, ptr};
+use super::{
+    inventory::Inventory,
+    readback::{self, stale, Actor, Notice, Scene, NAME_LIMIT},
+};
+use driver_api::{ActionOutcome, DriverResult};
+use std::{mem::size_of, ptr, sync::OnceLock, time::Instant};
 use windows_sys::Win32::System::{
     Diagnostics::Debug::ReadProcessMemory, LibraryLoader::GetModuleHandleW,
     Threading::GetCurrentProcess,
@@ -29,17 +33,19 @@ const ENTRY_RESTRICTION: usize = 0x036C_AE10;
 const KEY_NOTICE: i32 = 0x2D6;
 const KEY_NOTICE_VTABLE: usize = 0x04D0_D2EC;
 const CONFIRM_NOTICE: usize = 0x0335_D810;
-const KEY_NOTICE_TEXT: &str =
-    "正在修改当前空格键的快捷键。为了更好的键盘操作，请将设置的功能更改为其它按键。";
-
-pub(super) enum Scene {
-    CharacterSelect(usize),
-    Town,
-    Unknown,
-}
-
 fn address(preferred: usize) -> usize {
-    (unsafe { GetModuleHandleW(ptr::null()) } as usize) + (preferred - IMAGE_BASE)
+    static BASE: OnceLock<usize> = OnceLock::new();
+    let base = match BASE.get() {
+        Some(base) => *base,
+        None => {
+            let current = unsafe { GetModuleHandleW(ptr::null()) } as usize;
+            if current == 0 {
+                return 0;
+            }
+            *BASE.get_or_init(|| current)
+        }
+    };
+    base + (preferred - IMAGE_BASE)
 }
 
 fn read_bytes(at: usize, bytes: &mut [u8]) -> Option<()> {
@@ -56,14 +62,21 @@ fn read_bytes(at: usize, bytes: &mut [u8]) -> Option<()> {
     (ok != 0 && copied == bytes.len()).then_some(())
 }
 
+// Read adjacent fields in one call, without extending past the last field.
+fn words<const N: usize>(at: usize) -> Option<[usize; N]> {
+    let mut bytes = [[0; size_of::<usize>()]; N];
+    read_bytes(at, bytes.as_flattened_mut())?;
+    Some(bytes.map(usize::from_le_bytes))
+}
+
 fn word(at: usize) -> Option<usize> {
-    let mut bytes = [0; size_of::<usize>()];
-    read_bytes(at, &mut bytes)?;
-    Some(usize::from_le_bytes(bytes))
+    let [value] = words(at)?;
+    Some(value)
 }
 
 fn pointer(at: usize) -> Option<usize> {
-    word(at).filter(|&value| value != 0)
+    // Every fixed field read through a native object is below this offset.
+    word(at).filter(|&value| value != 0 && value.checked_add(0xC3BC).is_some())
 }
 
 fn byte(at: usize) -> Option<u8> {
@@ -73,19 +86,11 @@ fn byte(at: usize) -> Option<u8> {
 }
 
 fn text(at: usize, limit: usize) -> Option<String> {
-    let mut codepoints = Vec::with_capacity(20);
-    for index in 0..limit {
+    readback::terminated(limit, |index| {
         let mut bytes = [0; 2];
-        read_bytes(at + index * 2, &mut bytes)?;
-        let value = u16::from_le_bytes(bytes);
-        if value == 0 {
-            return (!codepoints.is_empty())
-                .then(|| String::from_utf16(&codepoints).ok())
-                .flatten();
-        }
-        codepoints.push(value);
-    }
-    None
+        read_bytes(at.checked_add(index * 2)?, &mut bytes)?;
+        Some(u16::from_le_bytes(bytes))
+    })
 }
 
 fn matches<const N: usize>(preferred: usize, expected: [u8; N]) -> bool {
@@ -165,52 +170,54 @@ pub(super) fn scene() -> Scene {
     }
 }
 
-pub(super) fn character() -> Option<String> {
-    if !matches!(scene(), Scene::Town) {
-        return None;
-    }
+// The caller has already verified the current scene on this UI thread.
+pub(super) fn town_actor() -> Option<Actor> {
     let manager = pointer(address(LOCAL_PLAYER_MANAGER))?;
-    let actor = pointer(manager + 0x70)?;
-    text(pointer(actor + 0x30)?, 32)
+    let object = pointer(manager + 0x70)?;
+    let name = text(pointer(object + 0x30)?, NAME_LIMIT)?;
+    (pointer(manager + 0x70) == Some(object)).then_some(Actor { object, name })
 }
 
-pub(super) fn roster_ready(manager: usize) -> bool {
-    byte(manager + 0x9c) == Some(1) && byte(manager + 0x10c) == Some(0)
+pub(super) fn roster_ready(manager: usize) -> Option<bool> {
+    Some(byte(manager + 0x9c)? == 1 && byte(manager + 0x10c)? == 0)
 }
 
 pub(super) fn roster(manager: usize) -> Option<Vec<String>> {
-    if !roster_ready(manager) {
+    if roster_ready(manager) != Some(true) {
         return None;
     }
-    let begin = word(manager + 0xb8)?;
-    let end = word(manager + 0xbc)?;
-    let rows = end.checked_sub(begin)?;
-    if rows % 0x450 != 0 || rows / 0x450 > 400 {
-        return None;
-    }
-    (0..rows / 0x450)
-        .map(|row| text(pointer(begin + row * 0x450)?, 32))
-        .collect()
+    let [begin, end] = words(manager + 0xb8)?;
+    let rows = readback::rows(begin, end, |at| text(pointer(at)?, NAME_LIMIT))?;
+    (words(manager + 0xb8)? == [begin, end] && roster_ready(manager) == Some(true)).then_some(rows)
 }
 
-pub(super) fn select_character(name: &str) -> Option<()> {
-    let Scene::CharacterSelect(manager) = scene() else {
-        return None;
-    };
+fn selection_clear() -> Option<()> {
     let windows = pointer(address(WINDOW_MANAGER))?;
     for id in [0x404, 0x406, 0x405, 0x2D6] {
         if registered_window(windows, id)?.is_some() {
             return None;
         }
     }
-    let rows = roster(manager)?;
-    let mut matches = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.as_str() == name);
-    let (row, _) = matches.next()?;
-    if matches.next().is_some() {
-        return None;
+    Some(())
+}
+
+pub(super) fn select_character(
+    name: &str,
+    expected: Option<usize>,
+    enabled: impl Fn() -> bool,
+) -> DriverResult<ActionOutcome> {
+    let Scene::CharacterSelect(manager) = scene() else {
+        return Err(stale());
+    };
+    if !enabled() {
+        return Err(stale());
+    }
+    selection_clear().ok_or_else(stale)?;
+    let rows = roster(manager).ok_or_else(stale)?;
+    let row = readback::unique_row(&rows, name, expected).ok_or_else(stale)?;
+    let selected = word(manager + 0x108).ok_or_else(stale)?;
+    if !enabled() {
+        return Err(stale());
     }
     type Focus = unsafe extern "thiscall" fn(usize, i32);
     type Enter = unsafe extern "thiscall" fn(usize, i32, i32, i32);
@@ -219,18 +226,37 @@ pub(super) fn select_character(name: &str) -> Option<()> {
     let enter: Enter = unsafe { std::mem::transmute(address(ENTER_CHARACTER)) };
     let confirmation: Guard = unsafe { std::mem::transmute(address(ENTRY_CONFIRMATION)) };
     let restriction: Guard = unsafe { std::mem::transmute(address(ENTRY_RESTRICTION)) };
-    if word(manager + 0x108)? != row {
-        unsafe { focus(manager, row as i32) };
-    }
-    if word(manager + 0x108)? != row
-        || !roster_ready(manager)
-        || unsafe { confirmation(manager) } != 0
-        || unsafe { restriction(manager) } != 0
-    {
-        return None;
-    }
-    unsafe { enter(manager, row as i32, 0, 0) };
-    (byte(manager + 0x10c) == Some(1)).then_some(())
+    readback::enter_character(
+        row,
+        selected,
+        || unsafe { focus(manager, row as i32) },
+        || {
+            if scene() != Scene::CharacterSelect(manager)
+                || selection_clear().is_none()
+                || word(manager + 0x108) != Some(row)
+                || roster_ready(manager) != Some(true)
+            {
+                return false;
+            }
+            // Changing focus may synchronously rebuild or reorder the list.
+            if selected != row
+                && !roster(manager)
+                    .is_some_and(|now| readback::unique_row(&now, name, Some(row)) == Some(row))
+            {
+                return false;
+            }
+            enabled()
+                && unsafe { confirmation(manager) } == 0
+                && unsafe { restriction(manager) } == 0
+                && word(manager + 0x108) == Some(row)
+                && roster_ready(manager) == Some(true)
+                && enabled()
+        },
+        || {
+            unsafe { enter(manager, row as i32, 0, 0) };
+            byte(manager + 0x10c) == Some(1)
+        },
+    )
 }
 
 pub(super) fn modal() -> Option<bool> {
@@ -246,7 +272,7 @@ pub(super) fn modal() -> Option<bool> {
         }
     }
     let native_gate = word(manager + 0xC3BC)?;
-    if native_gate != 0 && word(native_gate + 8)? == 1 {
+    if native_gate != 0 && word(native_gate.checked_add(8)?)? == 1 {
         return Some(true);
     }
     let active_actor = word(address(0x057B_6FB4))?;
@@ -261,7 +287,7 @@ pub(super) fn modal() -> Option<bool> {
         if word(vtable + 0xD18)? != address(0x0276_91A0) {
             return None;
         }
-        let actor_checker = word(actor + 0x643c)?;
+        let actor_checker = word(actor.checked_add(0x643c)?)?;
         if actor_checker != 0 {
             checker = actor_checker;
         }
@@ -269,10 +295,10 @@ pub(super) fn modal() -> Option<bool> {
     if word(checker)? != address(0x04D2_63C4) {
         return None;
     }
-    Some(word(checker + 0x4c)? != 0)
+    Some(word(checker.checked_add(0x4c)?)? != 0)
 }
 
-pub(super) fn key_notice() -> Option<usize> {
+pub(super) fn key_notice() -> Option<Notice> {
     let manager = pointer(address(WINDOW_MANAGER))?;
     let window = registered_window(manager, KEY_NOTICE)??;
     let vtable = pointer(window)?;
@@ -291,23 +317,22 @@ pub(super) fn key_notice() -> Option<usize> {
     let lines = pointer(wrapper + 0x3bc)?;
     let start = pointer(lines + 0x10)?;
     let size = word(lines + 0x14)?.checked_sub(start)?;
-    if size == 0 || size % 4 != 0 || size > 40 {
-        return None;
-    }
-    let body = (0..size / 4)
-        .map(|line| {
-            let object = pointer(start + line * 4)?;
-            text(pointer(object + 0x18)?, 100)
-        })
-        .collect::<Option<String>>()?;
-    body.chars()
-        .filter(|ch| !ch.is_whitespace())
-        .eq(KEY_NOTICE_TEXT.chars())
-        .then_some(window)
+    readback::matches_notice(size, |line| {
+        let object = pointer(start + line * 4)?;
+        text(pointer(object + 0x18)?, 100)
+    })
+    .then_some(Notice {
+        window,
+        button,
+        lines: start,
+    })
 }
 
-pub(super) fn confirm_key_notice() -> Option<()> {
-    let window = key_notice()?;
+pub(super) fn confirm_key_notice(expected: Notice, deadline: Instant) -> Option<()> {
+    if key_notice()? != expected || Instant::now() >= deadline {
+        return None;
+    }
+    let window = expected.window;
     type Confirm = unsafe extern "thiscall" fn(usize);
     let confirm: Confirm = unsafe { std::mem::transmute(address(CONFIRM_NOTICE)) };
     unsafe { confirm(window) };
@@ -318,9 +343,7 @@ pub(super) fn confirm_key_notice() -> Option<()> {
 // proves absence. A retained object is tested for visibility through its XUI parents.
 fn registered_window(manager: usize, id: i32) -> Option<Option<usize>> {
     let entries = manager + 0x104 + 20 * id as usize;
-    let begin = word(entries + 4)?;
-    let end = word(entries + 8)?;
-    let capacity = word(entries + 12)?;
+    let [begin, end, capacity] = words(entries + 4)?;
     if !(begin <= end && end <= capacity) || (begin == 0 && capacity != 0) {
         return None;
     }
@@ -331,24 +354,21 @@ fn registered_window(manager: usize, id: i32) -> Option<Option<usize>> {
     }
 }
 
-fn is_visible(mut control: usize) -> Option<bool> {
-    for _ in 0..32 {
-        match byte(control + 0x60)? {
-            0 => return Some(false),
-            1 => {}
-            _ => return None,
-        }
-        let parent = word(control + 0x84)?;
-        let owner = word(control + 0x88)?;
-        if parent == 0 && owner == 0 {
-            return Some(true);
-        }
-        if parent == 0 || owner == 0 || word(owner + 4)? == 0 {
-            return None;
-        }
-        control = parent;
-    }
-    None
+fn is_visible(control: usize) -> Option<bool> {
+    readback::visible(
+        control,
+        |control| byte(control.checked_add(0x60)?),
+        |control| {
+            let [parent, owner] = words(control.checked_add(0x84)?)?;
+            if parent == 0 && owner == 0 {
+                return Some(0);
+            }
+            if parent == 0 || owner == 0 || word(owner.checked_add(4)?)? == 0 {
+                return None;
+            }
+            Some(parent)
+        },
+    )
 }
 
 pub(super) fn inventory() -> Option<Inventory> {
@@ -361,7 +381,7 @@ pub(super) fn inventory() -> Option<Inventory> {
     }
     let root = pointer(window + 0x30)?;
     if is_visible(root)? {
-        Some(Inventory::Open(window))
+        Some(Inventory::Open { window, root })
     } else {
         Some(Inventory::Closed)
     }
@@ -381,4 +401,14 @@ pub(super) fn change_inventory(open: bool) -> Option<()> {
         unsafe { call(manager, INVENTORY, -1, 0) };
     }
     Some(())
+}
+
+#[test]
+fn s5a3_window_words_keep_bounds_and_reject_incomplete_reads() {
+    let fields = [1usize, 4, 8, 12];
+    let base = fields.as_ptr() as usize;
+    assert_eq!(words(base + 4), Some([4, 8, 12]));
+    assert_eq!(words(base + 8), Some([8, 12]));
+    assert_eq!(word(base), Some(1));
+    assert_eq!(words::<3>(0), None);
 }

@@ -1,7 +1,7 @@
 //! Observe the stored equipment slots on the owner thread. A cached costume
 //! alone does not establish that it is worn. These slots do not measure pixels.
 use crate::native::{read, read_into};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::cmp::Ordering;
 
 fn ptr(a: usize) -> Option<usize> {
@@ -104,13 +104,18 @@ fn render(base: usize, player: usize, table: usize) -> Option<Value> {
     let mut costumes = serde_json::Map::new();
     let (layers, linked) = bindings(list, |id, node| {
         if matches!(id, 2800 | 2801) {
-            costumes.insert(id.to_string(), costume_image(base, ani, node, id).unwrap_or(Value::Null));
+            costumes.insert(
+                id.to_string(),
+                costume_image(base, ani, node, id).unwrap_or(Value::Null),
+            );
         }
     })?;
-    (ptr(ani.checked_add(0x3f8)?)? == list).then(|| json!({
-        "animation":animation, "frame":frame, "frameCount":count,
-        "layers":layers, "linked":linked,"costumes":costumes, "suppressed":suppressed
-    }))
+    (ptr(ani.checked_add(0x3f8)?)? == list).then(|| {
+        json!({
+            "animation":animation, "frame":frame, "frameCount":count,
+            "layers":layers, "linked":linked,"costumes":costumes, "suppressed":suppressed
+        })
+    })
 }
 
 // 5FD49A4 falls through for a direct layer, or jumps to 5FD4C7B to
@@ -135,10 +140,15 @@ fn costume_image(base: usize, ani: usize, node: usize, _id: i32) -> Option<Value
         || read(base + 0x5fd49fd)? != *b"\x49\x8d\x4d\x08"
         || read(base + 0x5fd4b04)? != *b"\x48\x8d\x86\x99\x02\x00\x00"
         || read(base + 0x5fd4b99)? != *b"\x4c\x8b\x47\x28"
-        || read(base + 0x6348d10)? != *b"\x0f\xb7\x41\x44\xc3" { return None; }
+        || read(base + 0x6348d10)? != *b"\x0f\xb7\x41\x44\xc3"
+    {
+        return None;
+    }
     let (child, payload, source) = costume_payload(ani, node)?;
     let frame = i32::from_le_bytes(read(child.checked_add(0x3a0)?)?);
-    let image = (frame >= 0).then(|| read(child.checked_add(0x299 + 0x44)?).map(u16::from_le_bytes)).flatten();
+    let image = (frame >= 0)
+        .then(|| read(child.checked_add(0x299 + 0x44)?).map(u16::from_le_bytes))
+        .flatten();
     let name = if payload == 0 {
         current_image_path(base, child)
     } else {
@@ -150,7 +160,8 @@ fn costume_image(base: usize, ani: usize, node: usize, _id: i32) -> Option<Value
 // For a regular child without a layer image override, follow the frame's
 // image reference and its own weak package reference, as in the ANI getter.
 fn current_image_path(base: usize, child: usize) -> Option<String> {
-    if read(base + 0x5fda2d7)? != *b"\x48\x8d\x8f\xa1\x02\x00\x00\x48\x8d\x55\xe0\x48\x8b\x09\xe8\xa6\xef\x36\x00"
+    if read(base + 0x5fda2d7)?
+        != *b"\x48\x8d\x8f\xa1\x02\x00\x00\x48\x8d\x55\xe0\x48\x8b\x09\xe8\xa6\xef\x36\x00"
         || read(base + 0x6349290)? != *b"\x4c\x8b\x81\x88\x00\x00\x00"
         || read(base + 0x6349290 + 0x15)? != *b"\x48\x8b\x81\x80\x00\x00\x00"
     {
@@ -159,7 +170,9 @@ fn current_image_path(base: usize, child: usize) -> Option<String> {
     let reference = child.checked_add(0x2a1)?;
     let image = ptr(reference)?;
     let owner = ptr(reference.checked_add(8)?)?;
-    if image == 0 || owner == 0 || read::<4>(owner.checked_add(8)?)? == [0; 4] { return None; }
+    if image == 0 || owner == 0 || read::<4>(owner.checked_add(8)?)? == [0; 4] {
+        return None;
+    }
     let name = costume_path(image.checked_add(0x80)?)?;
     (ptr(reference)? == image && ptr(reference.checked_add(8)?)? == owner).then_some(name)
 }
@@ -167,27 +180,37 @@ fn current_image_path(base: usize, child: usize) -> Option<String> {
 fn costume_path(reference: usize) -> Option<String> {
     let pack = ptr(reference)?;
     let control = ptr(reference.checked_add(8)?)?;
-    if control == 0 || read::<4>(control.checked_add(8)?)? == [0; 4] { return None; }
+    if control == 0 || read::<4>(control.checked_add(8)?)? == [0; 4] {
+        return None;
+    }
     let name = String::from_utf16(&path(pack.checked_add(0x38)?)?).ok()?;
-    (!name.chars().any(char::is_control) && name.to_ascii_lowercase().ends_with(".img")
-        && ptr(reference)? == pack && ptr(reference.checked_add(8)?)? == control)
+    (!name.chars().any(char::is_control)
+        && name.to_ascii_lowercase().ends_with(".img")
+        && ptr(reference)? == pack
+        && ptr(reference.checked_add(8)?)? == control)
         .then_some(name)
 }
 
 fn bindings(list: usize, mut observe: impl FnMut(i32, usize)) -> Option<(Vec<i32>, Vec<i32>)> {
     let head = ptr(list.checked_add(8)?)?;
     let count = ptr(list.checked_add(16)?)?;
-    if count > 192 || head < 0x10000 { return None; }
+    if count > 192 || head < 0x10000 {
+        return None;
+    }
     let mut node = ptr(head)?;
     let mut layers = Vec::with_capacity(count);
     let mut linked = Vec::new();
     for _ in 0..count {
-        if node == head || node < 0x10000 { return None; }
+        if node == head || node < 0x10000 {
+            return None;
+        }
         let row = read::<0x30>(node)?;
         let id = i32::from_le_bytes(row[0x10..0x14].try_into().ok()?);
         layers.push(id);
         observe(id, node);
-        if row[0x28..] != [0; 8] || row[0x18..0x20] != [0; 8] { linked.push(id); }
+        if row[0x28..] != [0; 8] || row[0x18..0x20] != [0; 8] {
+            linked.push(id);
+        }
         node = usize::from_le_bytes(row[..8].try_into().ok()?);
     }
     (node == head && ptr(list.checked_add(8)?)? == head && ptr(list.checked_add(16)?)? == count)
@@ -204,7 +227,9 @@ pub(super) fn sample(base: usize, actor: (usize, usize)) -> Option<Value> {
     // Poll the extra list only at rest to compare pre-cast and recovery.
     let render = if read::<4>(player.checked_add(0x4964)?) == Some([0; 4]) {
         render(base, player, table)
-    } else { None };
+    } else {
+        None
+    };
     let glow = slot(38)?;
     let body = slot(39)?;
     let layers = [
@@ -226,7 +251,6 @@ pub(super) fn sample(base: usize, actor: (usize, usize)) -> Option<Value> {
         .then(|| json!({"parts":parts,"render":render,"equipped":layers,"slot38":glow != 0,"slot39":body != 0}))
 }
 
-
 #[test]
 fn vigilante_appearance_distinguishes_unbound_layers_and_incomplete_lists() {
     let mut head = [0usize; 2];
@@ -240,7 +264,10 @@ fn vigilante_appearance_distinguishes_unbound_layers_and_incomplete_lists() {
     last[2] = 1960;
     last[0x28 / 8] = 0x10000;
     std::hint::black_box((&list, &head, &first, &last));
-    assert_eq!(bindings(list.as_ptr() as usize, |_, _| {}), Some((vec![545, 1960], vec![1960])));
+    assert_eq!(
+        bindings(list.as_ptr() as usize, |_, _| {}),
+        Some((vec![545, 1960], vec![1960]))
+    );
     last[0] = head[0];
     std::hint::black_box(&last);
     assert!(bindings(list.as_ptr() as usize, |_, _| {}).is_none());

@@ -1,10 +1,10 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"panel.read","params":{"panel":"skillbar","slots":["0","3"],"fields":["skillId","learnedLevel"]},"capture":{"levelCursor":"/cursor"},"assert":[{"path":"/slots/0/learnedLevel","equals":2},{"path":"/slots/1/learnedLevel","equals":null}]},
-    {"method":"extension","params":{"name":"mock.set_skill_level","args":{"skillId":258,"learnedLevel":3}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"biz","params":["act","fixture.set_skill_level",{"skillId":258,"learnedLevel":3},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":true}]},
     {"method":"wait","params":{"categories":["skill"],"data":{"skillId":258,"after":{"learnedLevel":3}},"cursor":{"$ref":"levelCursor"},"timeoutMs":3000},"capture":{"levelEvent":"/event/eventSeq"},"assert":[{"path":"/event/kind","equals":"skill.learned_level_changed"},{"path":"/event/data/before/learnedLevel","equals":2}]},
-    {"method":"extension","params":{"name":"mock.set_skill_level","args":{"skillId":258,"learnedLevel":3}},"assert":[{"path":"/changed","equals":false}]},
+    {"method":"biz","params":["act","fixture.set_skill_level",{"skillId":258,"learnedLevel":3},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":false}]},
     {"method":"events","params":{"kinds":["skill.learned_level_changed"],"cursor":{"$ref":"levelEvent"}},"assert":[{"path":"/events","equals":[]}]},
     {"method":"ui.find","params":{"role":"skillbar"},"capture":{"mockSkillbar":"/0/id"}},
     {"method":"ui.find","params":{"role":"skill_slot","parent":{"$ref":"mockSkillbar"},"entries":{"offset":0,"limit":16},"match":{"value":{"skillId":258,"learnedLevel":3}}},"capture":{"mockSkillSlot":"/0/id"}},

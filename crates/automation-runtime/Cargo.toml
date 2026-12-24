@@ -17,4 +17,4 @@ default = ["windows-pipe"]
 windows-pipe = []
 
 [dev-dependencies]
-driver-dnf.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

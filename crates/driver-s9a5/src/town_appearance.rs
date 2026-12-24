@@ -1,6 +1,7 @@
 //! Read the town model on its owning thread. The combat actor is a different object.
 use crate::native::{read, read_into};
-use serde_json::{Value, json};
+use dnf_actor_sample::appearance;
+use serde_json::Value;
 
 fn ptr(address: usize) -> Option<usize> {
     read(address).map(usize::from_le_bytes)
@@ -15,16 +16,10 @@ fn animation_name(header: usize) -> Option<String> {
     }
     let address = if cap < 8 { header } else { ptr(header)? };
     let mut bytes = vec![0; 2 * (len + 1)];
-    if !read_into(address, &mut bytes) || bytes[len * 2..] != [0, 0] {
+    if !read_into(address, &mut bytes) {
         return None;
     }
-    let units: Vec<_> = bytes[..len * 2]
-        .chunks_exact(2)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
-        .collect();
-    let path = String::from_utf16(&units).ok()?;
-    (!path.chars().any(char::is_control) && path.to_ascii_lowercase().ends_with(".ani"))
-        .then_some(path)
+    appearance::animation_name(&bytes)
 }
 
 // The native count divides the packed frame span by 228. Zero or an
@@ -35,9 +30,7 @@ fn frame_count(base: usize, ani: usize) -> Option<u32> {
     }
     let table = ptr(ani.checked_add(0x130)?)?;
     let start = ptr(table.checked_add(0x19)?)?;
-    let span = ptr(table.checked_add(0x21)?)?.checked_sub(start)?;
-    (start > 0 && span > 0 && span % 228 == 0).then_some(())?;
-    (span / 228).try_into().ok()
+    appearance::frame_count(start, ptr(table.checked_add(0x21)?)?)
 }
 
 pub(crate) fn animation(
@@ -62,13 +55,13 @@ pub(crate) fn animation(
         overlay.checked_add(0x80)?
     };
     let ani = ptr(slot)?;
-    if ani == 0 { return None; }
+    if ani == 0 {
+        return None;
+    }
     let name = animation_name(ani.checked_add(0x418)?);
     let frame = i32::from_le_bytes(read(ani.checked_add(0x3a0)?)?);
     let count = frame_count(base, ani);
-    let current = u32::try_from(frame)
-        .ok()
-        .filter(|&f| count.is_none_or(|n| f < n));
+    let current = appearance::current_frame(frame, count);
     (ptr(selected)? == overlay && ptr(slot)? == ani).then_some((ani, name, current, count))
 }
 
@@ -99,23 +92,7 @@ pub(super) fn sample(base: usize, actor: usize) -> Option<Value> {
     {
         return None;
     }
-    let job = u32::from_le_bytes(career[..4].try_into().ok()?);
-    let grow = u32::from_le_bytes(career[4..8].try_into().ok()?);
-    let awakening = u32::from_le_bytes(career[8..12].try_into().ok()?);
-    // The appearance refresh writes the clamped effect choice at +0x10.
-    // This can be zero on a fully awakened character.
-    let effect = u32::from_le_bytes(career[16..].try_into().ok()?);
-    let parts: Vec<_> = worn
-        .chunks_exact(8)
-        .map(|s| i32::from_le_bytes(s[..4].try_into().unwrap()))
-        .collect();
-    (awakening <= 3 && parts.iter().all(|&id| id >= -1)).then(|| {
-        json!({
-            "job":job, "grow":grow, "awakening":awakening, "parts":parts,
-            "growEffectStage":(effect <= 3).then_some(effect),
-            "animation":animation, "frame":frame, "frameCount":count
-        })
-    })
+    appearance::town(&career, &worn, animation, frame, count)
 }
 
 #[test]

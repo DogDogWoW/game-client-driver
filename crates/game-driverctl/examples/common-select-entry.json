@@ -3,7 +3,7 @@
   "steps": [
     {"method":"ui.find","params":{"role":{"$ref":"controlRole"},"visible":true,"enabled":true},"capture":{"listNode":"/0/id"}},
     {"method":"ui.read","params":{"nodeId":{"$ref":"listNode"},"entries":{"offset":{"$ref":"entryIndex"},"limit":1}},"assert":[{"path":"/value/items/0/index","equals":{"$ref":"entryIndex"}},{"path":"/value/items/0/text","equals":{"$ref":"entryText"}}]},
-    {"method":"act","params":{"action":{"kind":"select_entry","node":{"$ref":"listNode"},"index":{"$ref":"entryIndex"}}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/selectedIndex","equals":{"$ref":"entryIndex"}}]},
+    {"method":"biz","params":["act","ui.select_entry",{"node":{"$ref":"listNode"},"index":{"$ref":"entryIndex"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"},{"path":"/receipt/detail/selectedIndex","equals":{"$ref":"entryIndex"}}]},
     {"method":"ui.read","params":{"nodeId":{"$ref":"listNode"}},"assert":[{"path":"/value/selectedIndex","equals":{"$ref":"entryIndex"}}]}
   ]
 }

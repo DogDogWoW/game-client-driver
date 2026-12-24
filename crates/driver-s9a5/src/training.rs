@@ -1,6 +1,6 @@
 pub(crate) mod critical;
-pub(crate) mod monster;
 pub(crate) mod hp;
+pub(crate) mod monster;
 
 use crate::{
     client_log::ClientLog,
@@ -9,24 +9,21 @@ use crate::{
     roster::Binding,
     window_thread, world,
 };
-use driver_dnf::{
-    ActionOutcome, ActionPhase, DriverError, DriverResult, UiContent, UiNode, UiReadCapability,
-};
-use serde_json::json;
+use dnf_native::{training::changed, UiContent};
+use driver_api::{ActionOutcome, ActionPhase, DriverError, DriverResult, UiNode, UiReadCapability};
+use serde_json::{json, Value};
 
-mod cutting_shadow;
-pub(crate) use cutting_shadow::request as cutting_shadow;
 mod cooldown;
+mod cutting_shadow;
 mod hunter;
-pub(crate) use vigilante::air_before;
 pub(crate) use hunter::movement::held as held_movement;
+pub(crate) use vigilante::air_before;
 mod vigilante;
 pub(crate) use vigilante::{held_guard, held_hp};
 
 pub(crate) const DUNGEON: u32 = 5000;
 pub(crate) const MAP: u32 = 36250;
 pub(crate) const PREFIX: &str = "s9a5:training:";
-pub(crate) const DIAGNOSTIC: &str = "s9a5.training_panel";
 pub(crate) const CAPABILITIES: &[UiReadCapability] = &[
     UiReadCapability {
         role: "window",
@@ -63,6 +60,28 @@ const INVOKE: usize = 0x27_63D0;
 const CLICK_BUTTON2: u32 = 13;
 const RESET: usize = 2;
 const RETURN: usize = 3;
+#[derive(Clone, Copy)]
+#[repr(usize)]
+pub(crate) enum Control {
+    Summon,
+    Clear,
+    Reset,
+    Return,
+}
+
+impl Control {
+    pub(crate) const ALL: [Self; 4] = [Self::Summon, Self::Clear, Self::Reset, Self::Return];
+
+    pub(crate) fn action(self) -> &'static str {
+        match self {
+            Self::Summon => "dnf.training.summon",
+            Self::Clear => "dnf.training.clear",
+            Self::Reset => "dnf.training.reset_skill_cooldown",
+            Self::Return => "dnf.training.return_to_town",
+        }
+    }
+}
+
 const CHOICES: [(&str, &str, usize); 4] = [
     ("summon", "btnSummon", 0x4A5_DFA0),
     ("clear", "btnUnSummon", 0x4A5_E7B0),
@@ -114,7 +133,8 @@ fn button(base: usize, panel: usize, index: usize) -> Result<Button, &'static st
     let (reset_cycle, ready) = if index == RESET {
         if read(base + 0x4A6_4601) != Some(*b"\x48\x8d\x05\x28\x89\xff\xff")
             || read(base + 0x4A6_4624) != Some(*b"\xba\x0d\x00\x00\x00")
-            || read(base + 0x63F_7720) != Some(*b"\x48\x63\xc1\x48\x8d\x0d\x36\xbb\x63\x07\x8b\x04\x81\xc3")
+            || read(base + 0x63F_7720)
+                != Some(*b"\x48\x63\xc1\x48\x8d\x0d\x36\xbb\x63\x07\x8b\x04\x81\xc3")
         {
             return Err("reset_binding");
         }
@@ -160,7 +180,9 @@ fn selected_monster(model: usize) -> Option<(u32, String)> {
 }
 
 pub(crate) fn hud_text(name: usize) -> Option<String> {
-    if read::<8>(name.checked_add(16)?)? == [0; 8] { return Some(String::new()); }
+    if read::<8>(name.checked_add(16)?)? == [0; 8] {
+        return Some(String::new());
+    }
     native_name(name)
 }
 
@@ -233,7 +255,7 @@ impl Panel {
                 ..Default::default()
             };
             if button.visible && button.enabled {
-                node.actions.push("click".into());
+                node.actions.push(Control::ALL[i].action().into());
                 node.native_operations = Some(node.actions.clone());
             }
             nodes.push(UiContent { node, value:Some(json!({"panel":"training","dungeonId":DUNGEON,
@@ -253,12 +275,86 @@ fn stale() -> DriverError {
 
 fn context(log: &mut ClientLog, roster: Option<Binding>) -> Result<(Binding, u64), &'static str> {
     log.refresh();
+    current_context(log, roster)
+}
+
+fn current_context(
+    log: &ClientLog,
+    roster: Option<Binding>,
+) -> Result<(Binding, u64), &'static str> {
     match log.room_progress() {
         None => Err("dungeon_entry"),
         Some((_, _, true)) => Err("room_loading"),
         Some((DUNGEON, _, _)) if log.room_input_blocked() => Err("input_blocked"),
         Some((DUNGEON, visit, false)) => Ok((roster.ok_or("roster")?, visit)),
         _ => Err("dungeon_id"),
+    }
+}
+
+pub(crate) struct Target {
+    pub(crate) character: String,
+    pub(crate) visit: u64,
+}
+
+// A read never opens the picker. A write additionally checks the live room
+// cursor on the window thread and the same owner after the native listener.
+pub(crate) fn control(
+    log: &mut ClientLog,
+    roster: Option<Binding>,
+    target: Option<Target>,
+    apply: impl FnOnce(usize, &dyn Fn() -> Option<usize>) -> DriverResult<Value> + Send + 'static,
+) -> DriverResult<Value> {
+    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
+    let mut observer = if let Some(expected) = &target {
+        if expected.visit != visit || visit == 0 {
+            return Err(stale());
+        }
+        Some(log.room_observer().ok_or_else(stale)?)
+    } else {
+        None
+    };
+    let mut result = window_thread::call(move || {
+        let base = binding().ok_or_else(stale)?;
+        let panel = Panel::active(roster, visit).map_err(|_| stale())?;
+        let character = inventory::character_name(panel.actor.0);
+        if let Some(expected) = target {
+            if character.as_deref() != Some(&expected.character)
+                || observer
+                    .as_mut()
+                    .and_then(|tail| context(tail, Some(roster)).ok())
+                    .map(|(_, current)| current)
+                    != Some(visit)
+            {
+                return Err(stale());
+            }
+        }
+        let current = || {
+            let now = Panel::active(roster, visit).ok()?;
+            (now.actor == panel.actor && now.popup == panel.popup).then_some(now.popup)
+        };
+        let mut detail = apply(base, &current)?;
+        if current().is_none() || inventory::character_name(panel.actor.0) != character {
+            return Err(after_control(&detail));
+        }
+        detail["character"] = json!(character);
+        detail["visitId"] = json!(visit);
+        Ok(detail)
+    })?;
+    if context(log, Some(roster)).map(|(_, v)| v) != Ok(visit) {
+        return Err(after_control(&result));
+    }
+    result["dispatched"] = json!(changed(&result));
+    Ok(result)
+}
+
+fn after_control(detail: &Value) -> DriverError {
+    if changed(detail) {
+        DriverError::new(
+            "OUTCOME_UNKNOWN",
+            "The training owner changed after activating a control",
+        )
+    } else {
+        stale()
     }
 }
 
@@ -333,8 +429,10 @@ fn sum_rows(
             return None;
         }
         budget -= size / 0x88;
-        if rows.is_some() && (native_name(node.checked_add(0x28)?).as_deref() != owner
-            || pointer(node + 0x60).unwrap_or(0) < end || pointer(node + 8) != Some(head))
+        if rows.is_some()
+            && (native_name(node.checked_add(0x28)?).as_deref() != owner
+                || pointer(node + 0x60).unwrap_or(0) < end
+                || pointer(node + 8) != Some(head))
         {
             rows = None;
         }
@@ -347,7 +445,8 @@ fn sum_rows(
                 if let Some(key) = read::<8>(row) {
                     let skill = i32::from_le_bytes(key[..4].try_into().ok()?);
                     let count = u32::from_le_bytes(key[4..].try_into().ok()?);
-                    let mut value = json!({"skillKey":skill,"count":count,"damage":amount,"hits":hit_count});
+                    let mut value =
+                        json!({"skillKey":skill,"count":count,"damage":amount,"hits":hit_count});
                     if metadata {
                         if let Some(kind) = read(row + 0x2c).map(i32::from_le_bytes) {
                             value["rowKind"] = json!(kind);
@@ -369,85 +468,143 @@ fn sum_rows(
     (seen.len() == count).then_some((damage, hits, local))
 }
 
-pub(crate) fn skill_objects(log: &mut ClientLog, roster: Option<Binding>, templates: &'static [u32]) -> DriverResult<serde_json::Value> {
-    let stale = || DriverError::new("wrong_scene", "Expected the Vigilante in training");
-    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
-    window_thread::call(move || {
+// Career-specific diagnostics are only collected on demand. One window
+// job owns the entire sample and validates both ends of the observation.
+pub(crate) fn observe(
+    log: &mut ClientLog,
+    roster: Option<Binding>,
+    idle: bool,
+    read_sample: impl FnOnce(usize, Binding, (usize, usize)) -> Option<Value> + Send + 'static,
+) -> DriverResult<(Value, Value)> {
+    let (roster, visit) = context(log, roster)
+        .map_err(|_| DriverError::new("wrong_scene", "Expected the Vigilante in training"))?;
+    let (value, character) = window_thread::call(move || {
         let base = binding().ok_or_else(stale)?;
         let panel = Panel::active(roster, visit).map_err(|_| stale())?;
-        if hunter::career(base, panel.actor) != Some((16, 4)) { return Err(stale()); }
-        let objects = crate::room_enemies::skill_objects(templates, base, roster, panel.actor, hunter::movement::projectile_position);
-        Ok(json!({"objects":objects}))
-    })
-}
-
-pub(crate) fn shortcut_icons(log: &mut ClientLog, roster: Option<Binding>) -> DriverResult<serde_json::Value> {
-    let stale = || DriverError::new("stale_node", "Expected the Vigilante in training");
-    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
-    window_thread::call(move || {
-        let base = binding().ok_or_else(stale)?;
-        let panel = Panel::active(roster, visit).map_err(|_| stale())?;
-        if hunter::career(base, panel.actor) != Some((16, 4)) { return Err(stale()); }
-        let sample = vigilante::shortcut_icons(base, panel.actor).ok_or_else(stale)?;
-        let now = Panel::active(roster, visit).map_err(|_| stale())?;
-        (now.actor == panel.actor && now.popup == panel.popup && hunter::career(base, now.actor) == Some((16, 4)))
-            .then_some(sample).ok_or_else(stale)
-    })
-}
-
-pub(crate) fn idle_read(log: &mut ClientLog, roster: Option<Binding>, buff: bool) -> DriverResult<serde_json::Value> {
-    let stale = || DriverError::new("stale_node", "Expected the idle Vigilante in training");
-    let (roster, visit) = context(log, roster).map_err(|_| stale())?;
-    window_thread::call(move || {
-        let base = binding().ok_or_else(stale)?;
-        let panel = Panel::active(roster, visit).map_err(|_| stale())?;
-        let idle = || hunter::career(base, panel.actor) == Some((16, 4))
-            && read::<4>(panel.actor.0 + 0x4964) == Some([0; 4]);
-        if !idle() { return Err(stale()); }
-        let sample = if buff { hunter::buff115(base, panel.actor) } else {
-            crate::skill_bar::training_tp(base, panel.actor).ok_or_else(stale)?
+        let ready = || {
+            hunter::career(base, panel.actor) == Some((16, 4))
+                && (!idle || read::<4>(panel.actor.0 + 0x4964) == Some([0; 4]))
         };
+        if !ready() {
+            return Err(stale());
+        }
+        let character = inventory::character_name(panel.actor.0);
+        let sample = read_sample(base, roster, panel.actor).ok_or_else(stale)?;
         let now = Panel::active(roster, visit).map_err(|_| stale())?;
-        (now.actor == panel.actor && now.popup == panel.popup && idle()).then_some(sample).ok_or_else(stale)
-    })
+        if now.actor != panel.actor || now.popup != panel.popup || !ready() {
+            return Err(stale());
+        }
+        Ok((sample, character))
+    })?;
+    if context(log, Some(roster)).map(|(_, current)| current) != Ok(visit) {
+        return Err(stale());
+    }
+    Ok((
+        value,
+        json!({"character":character,"visitId":visit,"dungeonId":DUNGEON,"mapIndex":MAP}),
+    ))
 }
 
-// Keep ordinary room observations independent of the training panel and its actions.
+pub(crate) fn skill_objects(
+    base: usize,
+    roster: Binding,
+    actor: (usize, usize),
+    templates: &'static [u32],
+) -> Option<Value> {
+    let objects = crate::room_enemies::skill_objects(
+        templates,
+        base,
+        roster,
+        actor,
+        hunter::movement::projectile_position,
+    );
+    Some(json!({"objects":objects}))
+}
+
+pub(crate) fn cutting_shadow(base: usize, roster: Binding, actor: (usize, usize)) -> Option<Value> {
+    cutting_shadow::sample(base, roster, actor)
+}
+
+pub(crate) fn shortcut_icons(base: usize, _: Binding, actor: (usize, usize)) -> Option<Value> {
+    vigilante::shortcut_icons(base, actor)
+}
+
+pub(crate) fn buff(base: usize, _: Binding, actor: (usize, usize)) -> Option<Value> {
+    Some(hunter::buff115(base, actor))
+}
+
+// The log identifies the visit. The native maze identifies the actual cell.
+// A training visit must never be accepted as an ordinary comparison.
+fn ordinary_context(progress: Option<(u32, u64, bool)>, blocked: bool) -> Option<(u32, u64)> {
+    let (dungeon, visit, loading) = progress?;
+    (dungeon != 0 && dungeon != DUNGEON && visit != 0 && !loading && !blocked)
+        .then_some((dungeon, visit))
+}
+
 pub(crate) fn ordinary_visit(log: &mut ClientLog) -> Option<u64> {
     log.refresh();
-    let (dungeon, visit, loading) = log.room_progress()?;
-    (dungeon == driver_dnf::ordinary_vigilante::DUNGEON && !loading && !log.room_input_blocked())
-        .then_some(visit)
+    ordinary_context(log.room_progress(), log.room_input_blocked()).map(|(_, visit)| visit)
+}
+
+fn ordinary_sample(base: usize, roster: Binding) -> Option<(world::DungeonCell, (usize, usize))> {
+    if roster.scene() != Some("dungeon_loading") {
+        return None;
+    }
+    let cell = world::dungeon_cell(base, roster)?;
+    if cell.map_index == MAP {
+        return None;
+    }
+    let actor = world::dungeon_actor(base)?;
+    (hunter::career(base, actor)? == (16, 4)).then_some((cell, actor))
 }
 
 pub(crate) fn ordinary_actor(base: usize, roster: Binding) -> Option<(usize, usize)> {
-    if roster.scene() != Some("dungeon_loading")
-        || world::room_index(base, roster)? != driver_dnf::ordinary_vigilante::MAP
-    { return None; }
-    let actor = world::dungeon_actor(base)?;
-    (hunter::career(base, actor)? == (16, 4)).then_some(actor)
+    ordinary_sample(base, roster).map(|(_, actor)| actor)
 }
 
-pub(crate) fn ordinary_vigilante(log: &mut ClientLog, roster: Option<Binding>) -> DriverResult<serde_json::Value> {
-    let stale = || DriverError::new("wrong_scene", "Expected the Vigilante comparison room");
-    let roster = roster.ok_or_else(stale)?;
-    let visit = ordinary_visit(log).ok_or_else(stale)?;
+pub(crate) fn ordinary_vigilante(
+    log: &mut ClientLog,
+    roster: Option<Binding>,
+) -> DriverResult<Value> {
+    let unavailable = || {
+        DriverError::new(
+            "wrong_scene",
+            "Expected the Vigilante in a loaded ordinary room",
+        )
+    };
+    let roster = roster.ok_or_else(unavailable)?;
+    log.refresh();
+    let (dungeon, visit) =
+        ordinary_context(log.room_progress(), log.room_input_blocked()).ok_or_else(unavailable)?;
+    let epoch = log.control_epoch();
     let result = window_thread::call(move || {
-        let base = crate::native::image().ok_or_else(stale)?;
-        let actor = ordinary_actor(base, roster).ok_or_else(stale)?;
+        let base = crate::native::image().ok_or_else(unavailable)?;
+        let (cell, actor) = ordinary_sample(base, roster).ok_or_else(unavailable)?;
         let state = world::held_action_state(base, actor);
         let weapon = inventory::binding().and_then(|base| inventory::weapon_status(base, actor.0));
-        let view = vigilante::sample(base, actor).ok_or_else(stale)?;
+        let view = vigilante::sample(base, actor).ok_or_else(unavailable)?;
         let cooldown = cooldown::sample(base, actor).and_then(|data| {
-            data["slots"].as_array()?.iter().find(|s| s["skillId"] == 111)?["cooldownMs"].as_u64()
+            data["slots"]
+                .as_array()?
+                .iter()
+                .find(|s| s["skillId"] == 111)?["cooldownMs"]
+                .as_u64()
         });
-        if ordinary_actor(base, roster) != Some(actor) { return Err(stale()); }
-        Ok(json!({"dungeonId":driver_dnf::ordinary_vigilante::DUNGEON,
-            "mapIndex":driver_dnf::ordinary_vigilante::MAP,"visit":visit,
+        if ordinary_sample(base, roster) != Some((cell, actor)) {
+            return Err(stale());
+        }
+        Ok(
+            json!({"dungeonId":dungeon,"mapIndex":cell.map_index,"visit":visit,
             "actorCareer":{"job":16,"grow":4},"weapon":weapon,"vigilante":view,
-            "combatActionState":state,"cooldown111Ms":cooldown}))
+            "combatActionState":state,"cooldown111Ms":cooldown}),
+        )
     })?;
-    if ordinary_visit(log) != Some(visit) { return Err(stale()); }
+    log.refresh();
+    if log.control_epoch() != epoch
+        || ordinary_context(log.room_progress(), log.room_input_blocked()) != Some((dungeon, visit))
+    {
+        return Err(stale());
+    }
     Ok(result)
 }
 
@@ -457,30 +614,44 @@ pub(crate) fn diagnostic(
 ) -> DriverResult<serde_json::Value> {
     let sample = match context(log, roster) {
         Ok((roster, visit)) => window_thread::call(move || {
-            Ok(Panel::active(roster, visit).map(|panel| {
-                let weapon = inventory::binding().and_then(|base| inventory::weapon_status(base, panel.actor.0));
+            Ok(Panel::active(roster, visit).and_then(|panel| {
+                let weapon = inventory::binding()
+                    .and_then(|base| inventory::weapon_status(base, panel.actor.0));
                 let base = binding();
                 let career = base.and_then(|base| hunter::career(base, panel.actor));
-                let hunter = base.filter(|_| career == Some((16, 3)))
+                let hunter = base
+                    .filter(|_| career == Some((16, 3)))
                     .and_then(|base| hunter::sample(base, panel.actor, roster));
-                let vigilante = base.filter(|_| career == Some((16, 4)))
+                let vigilante = base
+                    .filter(|_| career == Some((16, 4)))
                     .and_then(|base| vigilante::sample(base, panel.actor));
                 let cooldowns = base.and_then(|base| cooldown::sample(base, panel.actor));
                 let totals = base.and_then(|base| totals(base, panel.actor.0));
-                (panel, totals, weapon, career, hunter, vigilante, cooldowns)
+                let character = inventory::character_name(panel.actor.0);
+                let now = Panel::active(roster, visit)?;
+                if now.actor != panel.actor || now.popup != panel.popup {
+                    return Err("panel_changed");
+                }
+                Ok((
+                    panel, totals, weapon, career, hunter, vigilante, cooldowns, character,
+                ))
             }))
         })?,
         Err(reason) => Err(reason),
     };
     Ok(match sample {
         Err(reason) => json!({"active":false,"reason":reason,"dungeonEntry":log.dungeon_entry()}),
-        Ok((panel, totals, weapon, career, hunter, vigilante, cooldowns)) => {
-            let (damage, hits, rows) = totals.map_or((None, None, None), |(d, h, r)| (Some(d), Some(h), r));
+        Ok((panel, totals, weapon, career, hunter, vigilante, cooldowns, character)) => {
+            if context(log, roster).map(|(_, visit)| visit) != Ok(panel.visit) {
+                return Err(stale());
+            }
+            let (damage, hits, rows) =
+                totals.map_or((None, None, None), |(d, h, r)| (Some(d), Some(h), r));
             let [summon, clear, reset, town] = panel.buttons.map(|button| match button {
                 Ok(b) => json!({"visible":b.visible,"enabled":b.enabled}),
                 Err(reason) => json!({"reason":reason}),
             });
-            json!({"active":true,"visit":panel.visit,"summon":summon,"clear":clear,
+            json!({"active":true,"character":character,"visit":panel.visit,"summon":summon,"clear":clear,
                 "resetSkillCooldown":reset,"returnToTown":town,"skillCooldowns":cooldowns,
                 "totalDamage":damage,"hitCount":hits,"weapon":weapon,"hunter":hunter,
                 "actorCareer":career.map(|(job,grow)| json!({"job":job,"grow":grow})),
@@ -493,29 +664,37 @@ pub(crate) fn diagnostic(
 #[derive(Default)]
 pub(crate) struct View {
     epoch: u64,
+    control_epoch: u64,
+    listed: bool,
     panel: Option<Panel>,
 }
 
 impl View {
     pub(crate) fn refresh(
         &mut self,
-        log: &mut ClientLog,
+        log: &ClientLog,
         roster: Option<Binding>,
     ) -> DriverResult<bool> {
-        let current = match context(log, roster) {
+        let current = match current_context(log, roster) {
             Ok((roster, visit)) => {
                 window_thread::call(move || Ok(Panel::active(roster, visit).ok()))?
             }
             Err(_) => None,
         };
-        if self.panel != current {
-            self.epoch = self.epoch.wrapping_add(1);
-            self.panel = current;
-        }
+        self.update(current, log.control_epoch());
         Ok(self.panel.is_some())
     }
 
-    pub(crate) fn tree(&self, parent: Option<&str>) -> DriverResult<Vec<UiNode>> {
+    fn update(&mut self, current: Option<Panel>, control_epoch: u64) {
+        if self.panel != current || self.control_epoch != control_epoch {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.panel = current;
+            self.control_epoch = control_epoch;
+            self.listed = false;
+        }
+    }
+
+    pub(crate) fn tree(&mut self, parent: Option<&str>) -> DriverResult<Vec<UiNode>> {
         let mut nodes = self
             .panel
             .as_ref()
@@ -526,40 +705,64 @@ impl View {
         let root = nodes.next().ok_or_else(stale)?;
         match parent {
             None => Ok(vec![root]),
-            Some(id) if id == root.id => Ok(nodes.collect()),
+            Some(id) if id == root.id => {
+                self.listed = true;
+                Ok(nodes.collect())
+            }
             Some(id) if nodes.any(|n| n.id == id) => Ok(Vec::new()),
             _ => Err(stale()),
         }
     }
 
-    pub(crate) fn read(&self, id: &str) -> DriverResult<UiContent> {
+    pub(crate) fn read(&self, id: &str) -> DriverResult<driver_api::UiContent> {
         self.panel
             .as_ref()
             .ok_or_else(stale)?
             .content(self.epoch)
             .into_iter()
             .find(|c| c.node.id == id)
+            .map(Into::into)
             .ok_or_else(stale)
     }
 
-    pub(crate) fn click(
+    fn take(&mut self, control: Control, id: &str, epoch: u64) -> DriverResult<Panel> {
+        let i = control as usize;
+        if !self.listed
+            || self.control_epoch != epoch
+            || id != format!("{PREFIX}{}:{}", self.epoch, CHOICES[i].0)
+            || !self
+                .panel
+                .as_ref()
+                .and_then(|panel| panel.buttons[i].ok())
+                .is_some_and(|button| button.visible && button.enabled)
+        {
+            return Err(stale());
+        }
+        self.listed = false;
+        self.panel.take().ok_or_else(stale)
+    }
+
+    pub(crate) fn activate(
         &mut self,
         log: &mut ClientLog,
         roster: Option<Binding>,
+        control: Control,
         id: &str,
     ) -> DriverResult<ActionOutcome> {
-        let i = CHOICES
-            .iter()
-            .position(|(choice, _, _)| id == format!("{PREFIX}{}:{choice}", self.epoch))
-            .ok_or_else(stale)?;
-        let panel = self.panel.take().ok_or_else(stale)?;
+        let i = control as usize;
         let (roster, visit) = context(log, roster).map_err(|_| stale())?;
+        let epoch = log.control_epoch();
+        let panel = self.take(control, id, epoch)?;
+        let mut observer = log.room_observer().ok_or_else(stale)?;
         window_thread::call(move || {
             let button = panel.buttons[i]
                 .ok()
                 .filter(|b| b.visible && b.enabled)
                 .ok_or_else(stale)?;
-            if Panel::active(roster, visit).as_ref() != Ok(&panel) {
+            if context(&mut observer, Some(roster)).map(|(_, v)| v) != Ok(visit)
+                || observer.control_epoch() != epoch
+                || Panel::active(roster, visit).as_ref() != Ok(&panel)
+            {
                 return Err(stale());
             }
             let base = binding().ok_or_else(stale)?;
@@ -571,7 +774,7 @@ impl View {
             let (choice, native, _) = CHOICES[i];
             Ok(ActionOutcome {
                 status: ActionPhase::Dispatched,
-                detail: json!({"panel":"training","dungeonId":DUNGEON,"choice":choice,"nativeId":native,
+                detail: json!({"dispatched":true,"dispatchPath":"xui","visitId":visit,"panel":"training","dungeonId":DUNGEON,"choice":choice,"nativeId":native,
                     "nativeEvent":"CLICK_BUTTON2","transport":"xui","monsterName":panel.selected.map(|(_, name)|name)}),
             })
         })
@@ -588,7 +791,10 @@ mod tests {
         let sentinel = head.as_ptr() as usize;
         head[1] = sentinel;
         head[3] = 0x101;
-        assert_eq!(sum_rows(sentinel, 0, Some("QA"), false), Some((0, 0, Some(json!({"total":0,"rows":[]})))));
+        assert_eq!(
+            sum_rows(sentinel, 0, Some("QA"), false),
+            Some((0, 0, Some(json!({"total":0,"rows":[]}))))
+        );
         let mut rows = [0usize; 2 * 0x88 / 8];
         rows[0] = 122 + (1usize << 32);
         rows[1] = 5_000_000_000;
@@ -609,7 +815,10 @@ mod tests {
         std::hint::black_box(&node);
         let total = sum_rows(sentinel, 1, Some("QA"), false).unwrap();
         assert_eq!((total.0, total.1), (5_000_000_123, 6));
-        assert_eq!(total.2.unwrap()["rows"][0], json!({"skillKey":122,"count":1,"damage":5_000_000_000u64,"hits":4}));
+        assert_eq!(
+            total.2.unwrap()["rows"][0],
+            json!({"skillKey":122,"count":1,"damage":5_000_000_000u64,"hits":4})
+        );
         rows[0x28 / 8] = 3usize << 32;
         rows[0x38 / 8] = 0x5996;
         rows[0x48 / 8] = 1;
@@ -623,7 +832,10 @@ mod tests {
         assert_eq!(annotated["rows"][1]["rowText"], "");
         assert_eq!(annotated["rows"][1]["rowKind"], 2);
         assert_eq!(annotated["total"], 5_000_000_123u64);
-        assert_eq!(sum_rows(sentinel, 1, Some("other"), true), Some((5_000_000_123, 6, None)));
+        assert_eq!(
+            sum_rows(sentinel, 1, Some("other"), true),
+            Some((5_000_000_123, 6, None))
+        );
         assert_eq!(sum_rows(sentinel, 2, None, false), None);
         node[0] = head[1];
         assert_eq!(sum_rows(sentinel, 2, None, false), None);
@@ -631,6 +843,33 @@ mod tests {
         node[0x58 / 8] -= 1;
         std::hint::black_box(&node);
         assert_eq!(sum_rows(sentinel, 1, None, false), None);
+    }
+
+    #[test]
+    fn ordinary_context_requires_a_distinct_ready_visit_not_a_sample_dungeon() {
+        for id in [21, 3141, 8207] {
+            let first = ordinary_context(Some((id, 3, false)), false);
+            assert_eq!(first, Some((id, 3)));
+            assert_ne!(first, ordinary_context(Some((id, 4, false)), false));
+            assert_eq!(ordinary_context(Some((id, 3, true)), false), None);
+            assert_eq!(ordinary_context(Some((id, 3, false)), true), None);
+        }
+        assert_eq!(ordinary_context(Some((DUNGEON, 3, false)), false), None);
+        assert_eq!(ordinary_context(Some((1, 0, false)), false), None);
+        assert_eq!(ordinary_context(None, false), None);
+    }
+
+    #[test]
+    fn training_control_loss_after_submission_stays_unknown() {
+        assert_eq!(
+            after_control(&json!({"changed":true})).code,
+            "OUTCOME_UNKNOWN"
+        );
+        assert_eq!(
+            after_control(&json!({"status":"submitted"})).code,
+            "OUTCOME_UNKNOWN"
+        );
+        assert_eq!(after_control(&json!({"changed":false})).code, "stale_node");
     }
 
     #[test]
@@ -658,6 +897,8 @@ mod tests {
         };
         let mut view = View {
             epoch: 7,
+            listed: false,
+            control_epoch: 12,
             panel: Some(Panel {
                 visit: 1,
                 actor: (1, 2),
@@ -686,27 +927,51 @@ mod tests {
             }),
         };
         let root = view.tree(None).unwrap().pop().unwrap();
+        assert!(view
+            .take(Control::Summon, "s9a5:training:7:summon", 12)
+            .is_err());
         let buttons = view.tree(Some(&root.id)).unwrap();
+        assert!(view.take(Control::Return, &buttons[0].id, 12).is_err());
+        assert!(view.take(Control::Clear, &buttons[1].id, 12).is_err());
+        assert!(view.take(Control::Summon, &buttons[0].id, 13).is_err());
         assert_eq!(buttons[0].control_name.as_deref(), Some("training_summon"));
-        assert_eq!(buttons[0].actions, ["click"]);
+        assert_eq!(buttons[0].actions, ["dnf.training.summon"]);
         assert!(buttons[1].actions.is_empty());
-        assert_eq!(buttons[RESET].control_name.as_deref(), Some("training_reset_skill_cooldown"));
-        assert_eq!(buttons[RESET].actions, ["click"]);
-        let reset = view.read(&buttons[RESET].id).unwrap().value.unwrap();
+        assert_eq!(
+            buttons[RESET].control_name.as_deref(),
+            Some("training_reset_skill_cooldown")
+        );
+        assert_eq!(
+            buttons[RESET].actions,
+            ["dnf.training.reset_skill_cooldown"]
+        );
+        let reset = view
+            .read(&buttons[RESET].id)
+            .unwrap()
+            .fields
+            .remove("value")
+            .unwrap();
         assert_eq!(reset["nativeId"], "btnResetSkillCoolTime");
         assert_eq!(reset["choice"], "reset_skill_cooldown");
         assert_eq!(reset["nativeEvent"], "CLICK_BUTTON2");
         let town = view.read(&buttons[RETURN].id).unwrap();
-        assert_eq!(town.node.actions, ["click"]);
-        let value = town.value.unwrap();
+        assert_eq!(town.node.actions, ["dnf.training.return_to_town"]);
+        let value = &town.fields["value"];
         assert_eq!(value["choice"], "return_to_town");
         assert_eq!(value["nativeId"], "btnReturnToVillage");
         assert_eq!(value["nativeEvent"], "CLICK_BUTTON2");
-        let value = view.read(&buttons[0].id).unwrap().value.unwrap();
+        let value = view
+            .read(&buttons[0].id)
+            .unwrap()
+            .fields
+            .remove("value")
+            .unwrap();
         assert_eq!(value["monsterName"], "沙袋");
         assert_eq!(value["dungeonId"], 5000);
         assert_eq!(value["choice"], "summon");
-        view.epoch += 1;
+        let panel = view.take(Control::Summon, &buttons[0].id, 12).unwrap();
+        assert!(view.take(Control::Summon, &buttons[0].id, 12).is_err());
+        view.update(Some(panel), 13);
         assert!(view.read(&buttons[0].id).is_err());
         assert!(view.read(&buttons[RESET].id).is_err());
         assert!(view.read(&buttons[RETURN].id).is_err());

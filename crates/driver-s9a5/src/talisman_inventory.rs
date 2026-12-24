@@ -1,5 +1,5 @@
 use crate::{inventory, native};
-use driver_dnf::{DriverError, DriverResult};
+use driver_api::{DriverError, DriverResult};
 use serde_json::{json, Value};
 
 pub(crate) const BAG: usize = 0xC5B_7DC0;

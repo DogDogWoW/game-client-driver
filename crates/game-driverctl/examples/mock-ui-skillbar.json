@@ -1,9 +1,9 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-ui-skillbar.json"},
     {"method":"ui.read","params":{"nodeId":{"$ref":"skillbar"},"entries":{"offset":2,"limit":2}},"assert":[{"path":"/value/items/0/occupancy","equals":"occupied"},{"path":"/value/items/0/hasBinding","equals":false},{"path":"/value/items/1/occupancy","equals":"empty"},{"path":"/value/nextOffset","equals":4}]},
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA Second"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA Second"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"ui.read","params":{"nodeId":{"$ref":"skillNode"}},"expect_error":"stale_node"},
     {"include":"common-ui-skillbar.json"}
   ]

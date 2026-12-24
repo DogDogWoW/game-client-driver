@@ -3,8 +3,8 @@
 use crate::game_menu::{active_popup, popup_binding};
 use crate::native::{pointer, read};
 use crate::skill_panel::native_control;
-use driver_dnf::Position;
-use serde_json::{Value, json};
+use dnf_native::Position;
+use serde_json::{json, Value};
 
 const NOTICE: usize = 1795;
 const NOTICE_TABLE: usize = 0x9200c18;

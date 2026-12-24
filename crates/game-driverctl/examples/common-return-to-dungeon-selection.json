@@ -2,7 +2,7 @@
   "inputs": {"returnToDungeonSelectionTimeoutMs":30000},
   "steps": [
     {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_id","/details/dungeon_run_id"]},"capture":{"returnSelectionOwner":"/values/~1character","returnSelectionDungeon":"/values/~1details~1dungeon_id","returnSelectionRun":"/values/~1details~1dungeon_run_id","returnSelectionCursor":"/cursor"},"assert":[{"path":"/values/~1scene","equals":"dungeon"}]},
-    {"method":"act","params":{"action":{"kind":"return_to_dungeon_selection","expectedRunId":{"$ref":"returnSelectionRun"}}},"assert":[{"path":"/status","equals":"dispatched"},{"path":"/detail/keyPublished","equals":true}]},
+    {"method":"biz","params":["act","settlement.reselect",{"expectedRunId":{"$ref":"returnSelectionRun"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"dispatched"},{"path":"/receipt/detail/keyPublished","equals":true}]},
     {"method":"wait","params":{"cursor":{"$ref":"returnSelectionCursor"},"timeoutMs":{"$ref":"returnToDungeonSelectionTimeoutMs"},"kinds":["scene.dungeon_exited"],"data":{"scene":"dungeon_select","character":{"$ref":"returnSelectionOwner"},"dungeonId":{"$ref":"returnSelectionDungeon"},"runId":{"$ref":"returnSelectionRun"}}}},
     {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_run_id"]},"assert":[{"path":"/values","equals":{"/scene":"dungeon_select","/character":{"$ref":"returnSelectionOwner"}}}]}
   ]

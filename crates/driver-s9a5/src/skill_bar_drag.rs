@@ -1,13 +1,15 @@
 use super::{
-    capture, hud, layout_binding, pointer, read, slot_rect, word, Binding, Rectangle, Sample,
+    capture, hud, layout_binding, pointer, read, slot_rect, word, Binding, Layout, Rectangle,
+    Shortcuts, Window, PAGE_SKILLS, SLOT_COUNT,
 };
 use crate::window_thread;
-use driver_dnf::{DriverError, DriverResult};
+use driver_api::{ActionOutcome, ActionPhase, DriverError, DriverResult};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc, Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -23,7 +25,6 @@ const TASK: usize = 0xD59_5D08;
 const HOVER: usize = 0xC08_C2AC;
 const BUTTON_EDGE: usize = 0x636_7930;
 const DEADLINE: Duration = Duration::from_millis(850);
-pub(crate) const EXTENSION: &str = "s9a5.skill_bar_drag";
 
 struct Hooks {
     base: usize,
@@ -55,7 +56,10 @@ struct Drag {
     town: usize,
     manager: usize,
     request: Request,
-    sample: Sample,
+    sample: Shortcuts,
+    stop: Arc<AtomicBool>,
+    down_sent: bool,
+    released: bool,
     hud: usize,
     source: Rectangle,
     target: Rectangle,
@@ -70,40 +74,143 @@ struct Drag {
     send: mpsc::SyncSender<Value>,
 }
 
-#[derive(Clone, Copy)]
-struct Request {
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Request {
+    character: String,
+    window_ref: String,
     page: u32,
     source_slot: usize,
     target_slot: usize,
+    #[serde(rename = "skillId")]
     source_skill: u32,
+    level: u32,
+    #[serde(rename = "targetSkillId")]
     target_skill: Option<u32>,
+    target_level: Option<u32>,
+}
+
+pub(crate) struct Command {
+    request: Request,
+    expected: Layout,
 }
 
 impl Request {
-    fn parse(args: Value) -> Option<Self> {
-        let args = args.as_object().filter(|args| args.len() == 5)?;
-        let number = |key, limit| args.get(key)?.as_u64().filter(|&value| value < limit);
-        let page = number("expected_page", 2)? as u32;
-        let source_slot = number("source_slot", 14)? as usize;
-        let target_slot = number("target_slot", 14)? as usize;
-        let source_skill = number("source_skill_id", 512)? as u32;
-        let target_skill = match args.get("target_skill_id")? {
-            Value::Null => None,
-            _ => Some(number("target_skill_id", 512)? as u32),
+    pub(crate) fn valid(&self) -> bool {
+        self.page < 2
+            && dnf_skill::valid_move(
+                self.source_slot as u64,
+                self.target_slot as u64,
+                self.source_skill.into(),
+                self.level.into(),
+                SLOT_COUNT,
+                PAGE_SKILLS,
+            )
+            && dnf_skill::valid_target(
+                self.source_skill,
+                self.target_skill.map(u64::from),
+                self.target_level.map(u64::from),
+                PAGE_SKILLS,
+            )
+    }
+
+    fn matches(&self, current: &Shortcuts) -> bool {
+        self.valid()
+            && current.sample.page == self.page
+            && current.sample.skills[self.source_slot] == Some(self.source_skill)
+            && current.levels[self.source_slot] == Some(self.level)
+            && current.sample.skills[self.target_slot] == self.target_skill
+            && current.levels[self.target_slot] == self.target_level
+    }
+
+    fn same_source(&self, before: &Shortcuts, current: &Shortcuts) -> bool {
+        let slot = self.source_slot;
+        before.sample.actor == current.sample.actor
+            && before.sample.page == current.sample.page
+            && before.sample.shortcuts == current.sample.shortcuts
+            && before.sample.skills[slot] == current.sample.skills[slot]
+            && before.links[slot] == current.links[slot]
+            && before.levels[slot] == current.levels[slot]
+    }
+
+    fn moved(&self, before: Shortcuts, current: &Shortcuts) -> bool {
+        if !self.matches(&before) {
+            return false;
+        }
+        let mut expected = before;
+        expected
+            .sample
+            .skills
+            .swap(self.source_slot, self.target_slot);
+        expected.levels.swap(self.source_slot, self.target_slot);
+        expected.links.swap(self.source_slot, self.target_slot);
+        expected == *current
+    }
+
+    pub(crate) fn bind(self, window: &mut Window, epoch: u64) -> DriverResult<Command> {
+        if !self.valid() {
+            return Err(DriverError::new(
+                "invalid_params",
+                "Expected distinct slots and complete skill/level pairs",
+            ));
+        }
+        let stale = || {
+            DriverError::new(
+                "binding_changed",
+                "Refresh both shortcut endpoints and the current window",
+            )
         };
-        (source_slot != target_slot && Some(source_skill) != target_skill).then_some(Self {
-            page,
-            source_slot,
-            target_slot,
-            source_skill,
-            target_skill,
+        let layout = window.current.as_ref().ok_or_else(stale)?;
+        if self.window_ref != format!("s9a5:shortcuts:{}", window.sequence)
+            || layout.epoch != epoch
+            || layout.character.as_deref() != Some(self.character.as_str())
+            || !self.matches(&layout.shortcuts)
+        {
+            return Err(stale());
+        }
+        Ok(Command {
+            request: self,
+            expected: window.current.take().ok_or_else(stale)?,
         })
     }
 
-    fn matches(self, current: &Sample) -> bool {
-        current.page == self.page
-            && current.skills[self.source_slot] == Some(self.source_skill)
-            && current.skills[self.target_slot] == self.target_skill
+    fn terminal(&self, mut detail: Value) -> ActionOutcome {
+        detail["page"] = json!(self.page);
+        detail["sourceRef"] = json!(self.window_ref);
+        detail["sourceSlot"] = json!(self.source_slot);
+        detail["targetSlot"] = json!(self.target_slot);
+        detail["skillId"] = json!(self.source_skill);
+        detail["level"] = json!(self.level);
+        if let Some((id, level)) = self.target_skill.zip(self.target_level) {
+            detail["targetSkillId"] = json!(id);
+            detail["targetLevel"] = json!(level);
+        }
+        detail["dispatchPath"] = json!("native_shortcut_drag");
+        let status = if detail["released"] == true
+            && detail["status"] == "observed"
+            && detail["picked"] == true
+            && detail["delivered"] == true
+        {
+            detail["observed"] = json!(true);
+            detail["dispatched"] = json!(true);
+            ActionPhase::Observed
+        } else if detail["released"] == true && detail["downSent"] == false {
+            detail["notExecuted"] = json!(true);
+            detail["dispatched"] = json!(false);
+            if detail["stopRequested"] == true {
+                detail["code"] = json!("ACTION_CANCELLED");
+            }
+            ActionPhase::Rejected
+        } else {
+            if detail["delivered"] == true {
+                detail["dispatched"] = json!(true);
+            }
+            detail["partial"] = json!(true);
+            detail["pending"] = json!(true);
+            detail["code"] = json!("OUTCOME_UNKNOWN");
+            ActionPhase::Dispatched
+        };
+        ActionOutcome { status, detail }
     }
 }
 
@@ -215,6 +322,10 @@ fn payload(manager: usize) -> Option<[u32; 3]> {
     }))
 }
 
+pub(super) fn available(base: usize, manager: usize) -> bool {
+    PENDING.try_lock().is_ok_and(|pending| pending.is_none()) && idle(base, manager)
+}
+
 fn idle(base: usize, manager: usize) -> bool {
     read(base + LEFT_BUTTON) == Some([0])
         && read(manager + 0x2bcb8) == Some([0])
@@ -257,24 +368,24 @@ fn settle(hooks: &Hooks, transaction: &mut Option<Drag>) {
     }
     let root_active = hud(base).and_then(|(_, current)| root(base, current)) == Some(probe.root);
     let town_active = town(base) == Some(probe.town);
-    if root_active {
-        swap_table(
+    // Both restorations must run, even when the first one failed.
+    let root_restored = root_active
+        && swap_table(
             probe.root,
             hooks.root_table.as_ptr().wrapping_add(1) as usize,
             base + ROOT_TABLE,
         );
-    }
-    if town_active {
-        swap_table(
+    let town_restored = town_active
+        && swap_table(
             probe.town,
             hooks.town_table.as_ptr().wrapping_add(1) as usize,
             base + TOWN_TABLE,
         );
-    }
+    let restored = root_restored && town_restored;
     let _ = probe.send.try_send(json!({
-        "status":status,"page":probe.request.page,
-        "source_slot":probe.request.source_slot,"target_slot":probe.request.target_slot,
-        "picked":probe.picked,"released_to_target":probe.released_to_target,
+        "status":status,"downSent":probe.down_sent,"picked":probe.picked,
+        "delivered":probe.released_to_target,"stopRequested":probe.stop.load(Ordering::Acquire),
+        "released":restored && (!probe.down_sent || probe.released),"restored":restored,
         "frames":probe.trace,
     }));
 }
@@ -288,13 +399,13 @@ unsafe extern "system" fn root_update(object: usize) -> i32 {
         if let Some(probe) = transaction.as_mut().filter(|probe| {
             probe.root == object && probe.phase != Phase::Finished && probe.original_point.is_none()
         }) {
-            let request = probe.request;
-            let expired = Instant::now() >= probe.expires;
+            let request = &probe.request;
+            let expired = Instant::now() >= probe.expires || probe.stop.load(Ordering::Acquire);
             if probe.scene.scene() != Some("town")
                 || town(base) != Some(probe.town)
                 || hud(base) != Some((probe.manager, probe.hud))
             {
-                let status = if probe.picked {
+                let status = if probe.down_sent {
                     "outcome_unknown"
                 } else {
                     "scene_changed"
@@ -310,15 +421,39 @@ unsafe extern "system" fn root_update(object: usize) -> i32 {
             {
                 finish(probe, "binding_changed");
             } else {
-                let up_at_target = probe.phase == Phase::Up
+                let owned = probe.phase == Phase::Up
                     && probe.picked
+                    && payload(probe.manager)
+                        == Some([1, request.source_skill, request.source_slot as u32])
+                    && word(base + TASK) == Some(1)
+                    && read(probe.manager + 0x2bcb8) == Some([1]);
+                let before_release = (probe.phase == Phase::Up).then(|| capture(base)).flatten();
+                let up_at_target = owned
                     && !expired
-                    && capture(base).as_ref() == Some(&probe.sample)
+                    && before_release.as_ref() == Some(&probe.sample)
+                    && slot_rect(base, probe.hud, request.source_slot) == Some(probe.source)
                     && slot_rect(base, probe.hud, request.target_slot) == Some(probe.target);
                 let rect = if probe.phase == Phase::CheckTarget || up_at_target {
                     Some(probe.target)
                 } else if probe.phase == Phase::Up {
-                    slot_rect(base, probe.hud, request.source_slot)
+                    // Never finish a cancelled drag at the requested destination.
+                    // An unrelated live payload must not receive our release edge.
+                    let own_press = probe.down_sent
+                        && !probe.picked
+                        && payload(probe.manager) == Some([47, 0, 0])
+                        && word(base + TASK) == Some(0)
+                        && read::<1>(base + LEFT_BUTTON) == Some([1]);
+                    probe.released = idle(base, probe.manager);
+                    if (owned || own_press)
+                        && before_release
+                            .as_ref()
+                            .is_some_and(|now| request.same_source(&probe.sample, now))
+                    {
+                        slot_rect(base, probe.hud, request.source_slot)
+                            .filter(|&rect| rect == probe.source)
+                    } else {
+                        None
+                    }
                 } else {
                     Some(probe.source)
                 };
@@ -336,13 +471,18 @@ unsafe extern "system" fn root_update(object: usize) -> i32 {
                     // after the manager has consumed the button edge.
                     unsafe { ((base + POINT) as *mut u64).write(center) };
                     match probe.phase {
-                        Phase::Down => unsafe { (hooks.edge)(1) },
+                        Phase::Down => {
+                            probe.down_sent = true;
+                            unsafe { (hooks.edge)(1) };
+                        }
                         Phase::Up => {
                             probe.released_to_target = up_at_target;
                             unsafe { (hooks.edge)(8) };
                         }
                         _ => {}
                     }
+                } else {
+                    finish(probe, "outcome_unknown");
                 }
             }
         }
@@ -383,10 +523,15 @@ fn consume_frame(base: usize, probe: &mut Drag) {
     let frame = point.frame;
     restore_point(base, point);
     if word(base + FRAME) != Some(frame) {
-        finish(probe, "outcome_unknown");
-        return;
+        if probe.phase == Phase::Down && probe.down_sent {
+            // The manager may already own the press. Only unwind this drag.
+            probe.stop.store(true, Ordering::Release);
+        } else {
+            finish(probe, "outcome_unknown");
+            return;
+        }
     }
-    let request = probe.request;
+    let request = &probe.request;
     match probe.phase {
         Phase::CheckTarget | Phase::CheckSource => {
             let target = probe.phase == Phase::CheckTarget;
@@ -412,18 +557,17 @@ fn consume_frame(base: usize, probe: &mut Drag) {
         }
         Phase::Up => {
             probe.trace.push(state(base, probe, "up"));
-            let status = if !idle(base, probe.manager) {
+            probe.released = idle(base, probe.manager);
+            let status = if !probe.released {
                 "outcome_unknown"
             } else if !probe.picked || !probe.released_to_target {
                 "cancelled"
             } else {
-                let mut expected = probe.sample.skills;
-                expected.swap(request.source_slot, request.target_slot);
-                if capture(base).is_some_and(|sample| {
-                    sample.actor == probe.sample.actor
-                        && sample.page == request.page
-                        && sample.skills == expected
-                }) {
+                if hud(base) == Some((probe.manager, probe.hud))
+                    && slot_rect(base, probe.hud, request.source_slot) == Some(probe.source)
+                    && slot_rect(base, probe.hud, request.target_slot) == Some(probe.target)
+                    && capture(base).is_some_and(|sample| request.moved(probe.sample, &sample))
+                {
                     "observed"
                 } else {
                     "dispatched"
@@ -435,23 +579,35 @@ fn consume_frame(base: usize, probe: &mut Drag) {
     }
 }
 
-pub(crate) fn drag(scene: Binding, args: Value) -> DriverResult<Value> {
-    let request = Request::parse(args).ok_or_else(|| {
-        DriverError::new(
-            "invalid_params",
-            "Expected distinct slots, their current skills, and expected_page",
-        )
-    })?;
+pub(crate) fn drag(
+    scene: Binding,
+    command: Command,
+    stop: Arc<AtomicBool>,
+) -> DriverResult<ActionOutcome> {
+    let Command { request, expected } = command;
+    let receipt = request.clone();
+    let signal = stop.clone();
     let unavailable = || DriverError::new("not_loaded", "S9A5 native shortcut drag is unavailable");
     let (send, recv) = mpsc::sync_channel(1);
-    window_thread::call(move || {
+    let armed = window_thread::call(move || {
+        if stop.load(Ordering::Acquire) {
+            return Err(DriverError::new(
+                "ACTION_CANCELLED",
+                "Shortcut drag cancelled before dispatch",
+            ));
+        }
         if scene.scene() != Some("town") {
             return Err(unavailable());
         }
         let base = layout_binding().ok_or_else(unavailable)?;
         let (manager, hud) = hud(base).ok_or_else(unavailable)?;
         let sample = capture(base).ok_or_else(unavailable)?;
-        if !request.matches(&sample) {
+        if sample != expected.shortcuts
+            || (manager, hud) != (expected.manager, expected.hud)
+            || crate::inventory::character_name(sample.sample.actor.0).as_deref()
+                != Some(request.character.as_str())
+            || !request.matches(&sample)
+        {
             return Err(DriverError::new(
                 "binding_changed",
                 "Refresh the current skill page and both source and target slots",
@@ -469,21 +625,18 @@ pub(crate) fn drag(scene: Binding, args: Value) -> DriverResult<Value> {
         let target = slot_rect(base, hud, request.target_slot)
             .filter(|&rect| center(rect).is_some())
             .ok_or_else(unavailable)?;
+        if source != expected.rects[request.source_slot]
+            || target != expected.rects[request.target_slot]
+        {
+            return Err(DriverError::new(
+                "binding_changed",
+                "Shortcut layout changed before press",
+            ));
+        }
         let root = root(base, hud).ok_or_else(unavailable)?;
         let town = town(base).ok_or_else(unavailable)?;
         let hooks = checked_hooks(base).ok_or_else(unavailable)?;
         let mut transaction = PENDING.lock().map_err(|_| unavailable())?;
-        if let Some(pending) = transaction.as_mut() {
-            if pending.root != root || pending.town != town || pending.manager != manager {
-                finish(pending, "outcome_unknown");
-            } else if Instant::now() >= pending.expires
-                && pending.phase != Phase::Up
-                && pending.original_point.is_none()
-            {
-                finish(pending, "cancelled");
-            }
-        }
-        settle(hooks, &mut transaction);
         if transaction.is_some()
             || !swap_table(
                 town,
@@ -498,11 +651,16 @@ pub(crate) fn drag(scene: Binding, args: Value) -> DriverResult<Value> {
             base + ROOT_TABLE,
             hooks.root_table.as_ptr().wrapping_add(1) as usize,
         ) {
-            swap_table(
+            if !swap_table(
                 town,
                 hooks.town_table.as_ptr().wrapping_add(1) as usize,
                 base + TOWN_TABLE,
-            );
+            ) {
+                return Err(DriverError::new(
+                    "OUTCOME_UNKNOWN",
+                    "Could not restore the registered input owner",
+                ));
+            }
             return Err(unavailable());
         }
         *transaction = Some(Drag {
@@ -512,6 +670,9 @@ pub(crate) fn drag(scene: Binding, args: Value) -> DriverResult<Value> {
             manager,
             request,
             sample,
+            stop,
+            down_sent: false,
+            released: false,
             hud,
             source,
             target,
@@ -522,15 +683,163 @@ pub(crate) fn drag(scene: Binding, args: Value) -> DriverResult<Value> {
             outcome: None,
             native_hit: None,
             picked: false,
-            trace: Vec::new(),
+            trace: Vec::with_capacity(4),
             send,
         });
         Ok(())
-    })?;
-    recv.recv_timeout(DEADLINE).map_err(|_| {
-        DriverError::new(
-            "outcome_unknown",
-            "The original hotbar frame did not complete",
+    });
+    if let Err(error) = armed {
+        if !error.code.eq_ignore_ascii_case("outcome_unknown") {
+            return Err(error);
+        }
+        signal.store(true, Ordering::Release);
+        return Ok(receipt.terminal(
+            json!({"released":false,"status":"outcome_unknown","reason":error.message}),
+        ));
+    }
+    let detail = recv.recv_timeout(DEADLINE).unwrap_or_else(|_| {
+        signal.store(true, Ordering::Release);
+        // A stalled pre-press transaction can be withdrawn on its owner
+        // thread. Once pressed, the original callback owns the release edge.
+        let _ = window_thread::call(move || {
+            if let (Some(hooks), Ok(mut pending)) = (HOOKS.get(), PENDING.lock()) {
+                if let Some(probe) = pending
+                    .as_mut()
+                    .filter(|probe| Arc::ptr_eq(&probe.stop, &signal) && !probe.down_sent)
+                {
+                    finish(probe, "cancelled");
+                    settle(hooks, &mut pending);
+                }
+            }
+            Ok(())
+        });
+        recv.try_recv().unwrap_or_else(
+            |_| json!({"released":false,"status":"outcome_unknown","stopRequested":true}),
         )
-    })
+    });
+    Ok(receipt.terminal(detail))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skill_bar::Sample;
+
+    fn request() -> Request {
+        serde_json::from_value(json!({"character":"QA","windowRef":"s9a5:shortcuts:4",
+            "sourceSlot":2,"targetSlot":6,"page":1,"skillId":42,"level":3}))
+        .unwrap()
+    }
+
+    fn before() -> Shortcuts {
+        let mut slots = Shortcuts {
+            sample: Sample {
+                actor: (20, 21),
+                page: 1,
+                shortcuts: 22,
+                skills: [None; SLOT_COUNT],
+            },
+            links: [0; SLOT_COUNT],
+            levels: [None; SLOT_COUNT],
+        };
+        slots.sample.skills[2] = Some(42);
+        slots.levels[2] = Some(3);
+        slots.links[2] = 300;
+        slots
+    }
+
+    #[test]
+    fn shortcut_move_binds_one_owner_and_verifies_both_levels_after_swap() {
+        let mut request = request();
+        let mut current = before();
+        assert!(request.matches(&current));
+        current.sample.skills[6] = Some(75);
+        current.levels[6] = Some(9);
+        current.links[6] = 800;
+        assert!(!request.matches(&current));
+        request.target_skill = Some(75);
+        assert!(!request.valid());
+        request.target_level = Some(9);
+        assert!(request.matches(&current));
+        let mut interrupted = current;
+        interrupted.levels[6] = Some(1);
+        assert!(!request.matches(&interrupted));
+        assert!(request.same_source(&current, &interrupted));
+        interrupted.sample.page = 0;
+        assert!(!request.same_source(&current, &interrupted));
+        interrupted.sample.page = 1;
+        interrupted.links[2] += 1;
+        assert!(!request.same_source(&current, &interrupted));
+        let mut after = current;
+        after.sample.skills.swap(2, 6);
+        after.links.swap(2, 6);
+        assert!(!request.moved(current, &after));
+        after.levels.swap(2, 6);
+        assert!(request.moved(current, &after));
+        let mut unrelated = after;
+        unrelated.links[4] ^= 1;
+        assert!(!request.moved(current, &unrelated));
+        let mut unrelated = after;
+        unrelated.sample.skills[4] = Some(75);
+        assert!(!request.moved(current, &unrelated));
+        after.sample.actor.1 += 1;
+        assert!(!request.moved(current, &after));
+        after.sample.actor = current.sample.actor;
+        after.sample.page = 0;
+        assert!(!request.moved(current, &after));
+        request.source_slot = 14;
+        assert!(!request.matches(&current));
+    }
+
+    #[test]
+    fn shortcut_reference_expires_on_reopen_and_after_one_use() {
+        let rect = Rectangle {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        };
+        let mut window = Window {
+            sequence: 4,
+            current: Some(Layout {
+                epoch: 9,
+                manager: 1,
+                hud: 2,
+                character: Some("QA".into()),
+                shortcuts: before(),
+                rects: [rect; SLOT_COUNT],
+            }),
+        };
+        assert!(request().bind(&mut window, 10).is_err());
+        let mut other = request();
+        other.character = "QB".into();
+        assert!(other.bind(&mut window, 9).is_err());
+        assert!(request().bind(&mut window, 9).is_ok());
+        assert!(request().bind(&mut window, 9).is_err());
+    }
+
+    #[test]
+    fn shortcut_drag_partial_and_cleanup_failures_do_not_claim_execution_or_retry() {
+        let input = request();
+        let before = input.terminal(
+            json!({"status":"cancelled","released":true,"downSent":false,"stopRequested":true}),
+        );
+        assert_eq!(before.status, ActionPhase::Rejected);
+        assert_eq!(before.detail["notExecuted"], true);
+        for detail in [
+            json!({"status":"cancelled","downSent":true,"released":true}),
+            json!({"status":"outcome_unknown","picked":true,"released":false}),
+            json!({"status":"observed","picked":true,"delivered":true,"released":false}),
+            json!({"status":"dispatched","picked":true,"delivered":true,"released":true}),
+        ] {
+            let receipt = input.terminal(detail);
+            assert_eq!(receipt.detail["code"], "OUTCOME_UNKNOWN");
+            assert_eq!(receipt.detail["partial"], true);
+            assert_ne!(receipt.detail["notExecuted"], true);
+            assert_ne!(receipt.status, ActionPhase::Observed);
+        }
+        let observed = input
+            .terminal(json!({"status":"observed","picked":true,"delivered":true,"released":true}));
+        assert_eq!(observed.status, ActionPhase::Observed);
+    }
 }

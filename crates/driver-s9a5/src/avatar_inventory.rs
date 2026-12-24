@@ -2,7 +2,7 @@ use crate::{
     inventory::{self, item, word, worn_object, Bag},
     native::read,
 };
-use driver_dnf::{Occupancy, PanelKind, PanelSlot, PanelSnapshot, PanelStatus};
+use dnf_native::{Occupancy, PanelKind, PanelSlot, PanelSnapshot, PanelStatus};
 
 pub(crate) const BAG: usize = 0xC5B_7DA8;
 pub(crate) const BAG_SIZE: u32 = 120;

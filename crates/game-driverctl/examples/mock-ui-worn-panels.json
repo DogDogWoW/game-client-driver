@@ -1,10 +1,10 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-ui-worn-panels.json"},
     {"method":"ui.read","params":{"nodeId":{"$ref":"avatarPanel"},"entries":{"offset":0,"limit":1}},"assert":[{"path":"/value/itemCount","equals":2},{"path":"/value/nextOffset","equals":1},{"path":"/value/items/0/nodeId","equals":{"$ref":"avatarHat"}}]},
-    {"method":"extension","params":{"name":"mock.equip","args":{"inventorySlot":"1","equipmentSlot":"weapon"}}},
-    {"method":"extension","params":{"name":"mock.equip_avatar","args":{}}},
+    {"method":"biz","params":["act","fixture.equip",{"inventorySlot":"1","equipmentSlot":"weapon"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
+    {"method":"biz","params":["act","fixture.equip_avatar",{},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"ui.read.batch","params":{"nodes":[{"nodeId":{"$ref":"equipmentWeapon"}},{"nodeId":{"$ref":"avatarHat"}},{"nodeId":{"$ref":"avatarBagHat"}}]},"assert":[{"path":"/nodes/0/content/value/itemId","equals":100004},{"path":"/nodes/0/content/value/locked","equals":false},{"path":"/nodes/1/content/value/itemId","equals":100006},{"path":"/nodes/2/content/value/itemId","equals":100005}]},
     {"method":"ui.find","params":{"name":"背包","role":"window"},"assert":[{"path":"","equals":[]}]}
   ]

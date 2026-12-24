@@ -1,5 +1,5 @@
 {
-  "revision": 8,
+  "revision": 9,
   "documents": {
     "common/session": "docs/接口参考/公共/会话与身份.md",
     "common/reads": "docs/接口参考/公共/状态与控件查询.md",
@@ -12,5 +12,23 @@
     "s5a3/client": "docs/版本适配/S5A3/接口清单.md",
     "testing/mock": "docs/接口参考/模拟驱动.md",
     "testing/signal-garden": "docs/接口参考/信号花园.md"
+  },
+  "catalogs": {
+    "character": "contracts/character.json",
+    "ui": "contracts/ui.json",
+    "input": "contracts/input.json",
+    "town": "contracts/town.json",
+    "inventory": "contracts/inventory.json",
+    "equipment": "contracts/equipment.json",
+    "warehouse": "contracts/warehouse.json",
+    "npc": "contracts/npc.json",
+    "quest": "contracts/quest.json",
+    "skill": "contracts/skill.json",
+    "dungeon": "contracts/dungeon.json",
+    "settlement": "contracts/settlement.json",
+    "loot": "contracts/loot.json",
+    "combat": "contracts/combat.json",
+    "training": "contracts/training.json",
+    "fixture": "crates/driver-mock/contracts/fixture.json"
   }
 }

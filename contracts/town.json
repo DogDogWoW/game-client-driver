@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "town",
+      "type": "event",
+      "id": "town.position_sampled",
+      "contractVersion": "1.0",
+      "description": "显式按当前角色订阅城镇位置样本。坐标使用场景单位，sampleAgeMs 为发布时样本已过去的毫秒数，不保证逐帧。",
+      "params": {"type":"object","additionalProperties":false,"required":["character"],"properties":{"character":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["character","position","sampleAgeMs"],"properties":{"character":{"type":"string","minLength":1},"position":{"type":"object","required":["x","y"],"properties":{"x":{"type":"number"},"y":{"type":"number"}}},"sampleAgeMs":{"type":"integer","minimum":0}}},
+      "category": "town",
+      "delivery": "sample",
+      "options": {"highFrequency":true}
+    },
+    {
+      "module": "town",
+      "type": "action",
+      "id": "town.walk_direction",
+      "contractVersion": "1.0",
+      "description": "在当前城镇通过原生方向输入步行。返回应用帧数和释放结果，实际位置另读。",
+      "params": {"type":"object","additionalProperties":false,"required":["direction","durationMs"],"properties":{"direction":{"type":"string","enum":["left","right","up","down"]},"durationMs":{"type":"integer","minimum":1,"maximum":2000}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}}}}}
+    }
+  ]
+}

@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "character",
+      "type": "query",
+      "id": "character.roster",
+      "contractVersion": "1.0",
+      "description": "读取名册当前页，区分显示位置和实际选择键。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["page","entries"],"properties":{"page":{"type":"integer","minimum":0},"entries":{"type":"array","items":{"type":"object","required":["index","key","name"],"properties":{"index":{"type":"integer","minimum":0},"key":{"type":"integer","minimum":0},"name":{"type":"string"}}}}}},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "character",
+      "type": "event",
+      "id": "scene.changed",
+      "contractVersion": "1.0",
+      "description": "观察场景切换。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":[],"properties":{"scene":{"type":"string"},"character":{"type":["string","null"]}}},
+      "category": "scene",
+      "delivery": "change"
+    },
+    {
+      "module": "character",
+      "type": "event",
+      "id": "scene.character_select_ready",
+      "contractVersion": "1.0",
+      "description": "选角界面就绪。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":[],"properties":{"scene":{"type":"string"},"character":{"type":["string","null"]}}},
+      "category": "scene",
+      "delivery": "change"
+    },
+    {
+      "module": "character",
+      "type": "event",
+      "id": "scene.character_entered",
+      "contractVersion": "1.0",
+      "description": "观察到角色进入场景。",
+      "params": {"type":"object"},
+      "result": {"type":"object","required":[],"properties":{"scene":{"type":"string"},"character":{"type":["string","null"]}}},
+      "category": "scene",
+      "delivery": "change"
+    },
+    {
+      "module": "character",
+      "type": "action",
+      "id": "character.select",
+      "contractVersion": "1.0",
+      "description": "核对名册页、显示位置、选择键和角色名后选择一次，不自动创建角色。",
+      "params": {"type":"object","additionalProperties":false,"required":["page","index","key","name"],"properties":{"page":{"type":"integer","minimum":0},"index":{"type":"integer","minimum":0,"maximum":2147483647},"key":{"type":"integer","minimum":0,"maximum":2147483647},"name":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},
+          "slot":{"type":["integer","null"]},"page":{"type":"integer","minimum":0},"index":{"type":"integer","minimum":0}
+        }}
+      }},
+      "reads": ["character.roster"],
+      "requires": [{"type":"query","id":"character.roster","contractVersion":"1.0"}]
+    },
+    {
+      "module": "character",
+      "type": "action",
+      "id": "character.return_to_roster",
+      "contractVersion": "1.0",
+      "description": "从当前菜单请求返回角色选择页，不选择角色。",
+      "params": {"type":"object","additionalProperties":false,"required":["node"],"properties":{"node":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string"},"status":{"type":"string"},
+        "detail":{"type":["object","null"],"properties":{
+          "dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer"},
+          "notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"}
+        }}
+      }},
+      "reads": ["ui.menu_target"],
+      "requires": [{"type":"query","id":"ui.menu_target","contractVersion":"1.0"}]
+    },
+    {
+      "module": "character",
+      "type": "query",
+      "id": "character.current",
+      "contractVersion": "1.0",
+      "description": "读取当前场景和已确认的角色名，选角时可为空。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{
+        "value": {"type":"object","required":["scene","name"],"properties":{
+          "scene":{"type":"string","minLength":1},
+          "name":{"type":["string","null"]}
+        }},
+        "scope":{"type":"object"},"complete":{"type":"boolean"}
+      }}
+    },
+    {
+      "module": "character",
+      "type": "action",
+      "id": "character.return_to_selection",
+      "contractVersion": "1.0",
+      "description": "核对城镇中的当前角色后请求返回角色选择页，是否抵达另行读回。",
+      "params": {"type":"object","additionalProperties":false,"required":["expectedCharacter"],"properties":{"expectedCharacter":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"character":{"type":"string","minLength":1},"target":{"type":"string","minLength":1}}}}},
+      "reads": ["character.roster"]
+    },
+    {
+      "module": "character",
+      "type": "query",
+      "id": "character.roster",
+      "contractVersion": "1.1",
+      "description": "读取当前就绪名册的已占用槽位和姓名。未列出的编号不能推断为空槽，不推算显示页和行号。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["characters"],"properties":{"characters":{"type":"array","items":{"type":"object","required":["slot","name"],"properties":{"slot":{"type":"integer","minimum":0,"maximum":65535},"name":{"type":"string","minLength":1}}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "character",
+      "type": "action",
+      "id": "character.select",
+      "contractVersion": "1.2",
+      "description": "按当前完整名册中的唯一姓名发起选角。可额外核对槽位，槽位不消除重名歧义。投递后独立读回实际入城角色。",
+      "params": {"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1},"slot":{"type":"integer","minimum":0,"maximum":65535}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"slot":{"type":"integer","minimum":0,"maximum":65535}}}}},
+      "reads": ["character.roster"],
+      "requires": [{"type":"query","id":"character.roster","contractVersion":"1.1"}]
+    },
+    {
+      "module": "character",
+      "type": "query",
+      "id": "character.creation",
+      "contractVersion": "1.1",
+      "description": "读取当前创角表单、职业、命名和确认状态。表单或弹窗变化后须重新读取引用。",
+      "params": {"type":"object","additionalProperties":false,"required":[],"properties":{}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["windowRef","job","creationMode","namePanelOpen","confirmationOpen","pending","createButtonReady","validationNotice"],"properties":{"windowRef":{"type":"string","minLength":1},"job":{"type":["integer","null"],"minimum":0,"maximum":4294967295},"creationMode":{"type":["integer","null"],"minimum":0,"maximum":4294967295},"namePanelOpen":{"type":["boolean","null"]},"confirmationOpen":{"type":["boolean","null"]},"pending":{"type":["boolean","null"]},"createButtonReady":{"type":["boolean","null"]},"validationNotice":{"type":["boolean","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "character",
+      "type": "action",
+      "id": "character.prepare_name",
+      "contractVersion": "1.0",
+      "description": "准备职业和名称并发起重名检查。停在名称检查阶段，不打开创建确认。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","job","name"],"properties":{"windowRef":{"type":"string","minLength":1},"job":{"type":"integer","minimum":0,"maximum":4294967295},"name":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1}}}}},
+      "reads": ["character.creation"],
+      "requires": [{"type":"query","id":"character.creation","contractVersion":"1.1"}]
+    },
+    {
+      "module": "character",
+      "type": "action",
+      "id": "character.open_confirmation",
+      "contractVersion": "1.0",
+      "description": "核对当前职业、名称和校验结果后打开创建确认，不提交角色。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","job","name"],"properties":{"windowRef":{"type":"string","minLength":1},"job":{"type":"integer","minimum":0,"maximum":4294967295},"name":{"type":"string","minLength":1}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1}}}}},
+      "reads": ["character.creation"],
+      "requires": [{"type":"query","id":"character.creation","contractVersion":"1.1"}]
+    },
+    {
+      "module": "character",
+      "type": "action",
+      "id": "character.submit_creation",
+      "contractVersion": "1.1",
+      "description": "核对当前确认窗口、名称、职业和转职后单次提交。创建结果独立重读名册。",
+      "params": {"type":"object","additionalProperties":false,"required":["windowRef","job","name","grow"],"properties":{"windowRef":{"type":"string","minLength":1},"job":{"type":"integer","minimum":0,"maximum":4294967295},"name":{"type":"string","minLength":1},"grow":{"type":"integer","minimum":0,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":["boolean","null"]},"code":{"type":"string","minLength":1}}}}},
+      "reads": ["character.creation","character.roster"],
+      "requires": [{"type":"query","id":"character.creation","contractVersion":"1.1"},{"type":"query","id":"character.roster","contractVersion":"1.1"}]
+    }
+  ]
+}

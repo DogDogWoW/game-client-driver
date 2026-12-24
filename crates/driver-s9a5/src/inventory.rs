@@ -1,17 +1,14 @@
 use crate::{
     native::{image, pointer, read},
-    roster::Binding,
+    roster::{reference, Binding},
     window_thread, world,
 };
-use driver_dnf::{
+use dnf_native::{
     DriverError, DriverResult, Occupancy, PanelCapability, PanelKind, PanelSlot, PanelSnapshot,
     PanelStatus,
 };
 use serde_json::{json, Value};
 
-pub(crate) const WAREHOUSE_EXTENSION: &str = "s9a5.warehouse";
-pub(crate) const WEAR_EXTENSION: &str = "s9a5.wear_equipment";
-pub(crate) const WEARABLES_EXTENSION: &str = "s9a5.wearable_inventory";
 const MAIN_BAG: usize = 0xC5B_7D78;
 const PERSONAL: usize = 0xC5B_7D80;
 const ACCOUNT: usize = 0xC5B_7D88;
@@ -43,7 +40,8 @@ const PARTS: [&str; 14] = [
 ];
 
 const JADE_BAG: usize = 0xC5B_7DC8;
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum WearContainer {
     Main,
     Avatar,
@@ -53,18 +51,7 @@ pub(crate) enum WearContainer {
 }
 
 impl WearContainer {
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        match name {
-            "main" => Some(Self::Main),
-            "avatar" => Some(Self::Avatar),
-            "pet" => Some(Self::Pet),
-            "talisman" => Some(Self::Talisman),
-            "jade" => Some(Self::Jade),
-            _ => None,
-        }
-    }
-
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Main => "main",
             Self::Avatar => "avatar",
@@ -134,6 +121,28 @@ impl WearContainer {
         }
     }
 
+    pub(crate) fn part_names(self, runes: bool) -> Vec<&'static str> {
+        match self {
+            Self::Main => PARTS.to_vec(),
+            Self::Avatar => crate::avatar_inventory::PARTS.to_vec(),
+            _ => {
+                let mut names = self
+                    .parts()
+                    .iter()
+                    .map(|(_, name)| *name)
+                    .collect::<Vec<_>>();
+                if self == Self::Talisman && runes {
+                    names.extend(
+                        crate::talisman_inventory::RUNE_PARTS
+                            .iter()
+                            .map(|(_, name)| *name),
+                    );
+                }
+                names
+            }
+        }
+    }
+
     fn can_wear_from(self, bag: usize, worn: usize) -> bool {
         match self {
             Self::Main => (9..=64).contains(&bag),
@@ -168,7 +177,7 @@ impl WearContainer {
         (word(bag.model + 0x54)? == list).then_some(bag)
     }
 
-    fn matches_build(self, base: usize) -> bool {
+    pub(crate) fn matches_build(self, base: usize) -> bool {
         match self {
             Self::Main => true,
             Self::Avatar => crate::avatar_inventory::supported(),
@@ -295,17 +304,26 @@ fn training_weapon_distinguishes_default_object_from_worn_copy() {
         actor[row + 2] = item.as_ptr() as usize;
     }
     let read_weapon = |actor: &[usize]| weapon_status(0, actor.as_ptr() as usize).unwrap();
-    assert_eq!(read_weapon(&actor), json!({
-        "activeItemId":123,"defaultItemId":123,"wornItemId":null,"usingDefault":true
-    }));
+    assert_eq!(
+        read_weapon(&actor),
+        json!({
+            "activeItemId":123,"defaultItemId":123,"wornItemId":null,"usingDefault":true
+        })
+    );
     assert_eq!(worn_object(actor.as_ptr() as usize, 12), Some(None));
     actor[active + 2] = copy.as_ptr() as usize;
     assert_eq!(read_weapon(&actor)["wornItemId"], 123);
-    assert_eq!(worn_object(actor.as_ptr() as usize, 12), Some(Some(copy.as_ptr() as usize)));
+    assert_eq!(
+        worn_object(actor.as_ptr() as usize, 12),
+        Some(Some(copy.as_ptr() as usize))
+    );
     actor[active + 1] = 0;
-    assert_eq!(read_weapon(&actor), json!({
-        "activeItemId":null,"defaultItemId":123,"wornItemId":null,"usingDefault":false
-    }));
+    assert_eq!(
+        read_weapon(&actor),
+        json!({
+            "activeItemId":null,"defaultItemId":123,"wornItemId":null,"usingDefault":false
+        })
+    );
 }
 
 pub(crate) fn item(base: usize, object: usize) -> Option<(u32, u32)> {
@@ -460,64 +478,68 @@ pub(crate) fn character_name(actor: usize) -> Option<String> {
         .flatten()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WearItem {
+    #[serde(rename = "characterId")]
     pub(crate) character: u32,
     pub(crate) container: WearContainer,
     pub(crate) bag_slot: usize,
+    #[serde(
+        rename = "bagItemId",
+        deserialize_with = "serde::Deserialize::deserialize"
+    )]
     pub(crate) bag_id: Option<u32>,
+    #[serde(rename = "wornSlot")]
     pub(crate) part: String,
+    #[serde(
+        rename = "wornItemId",
+        deserialize_with = "serde::Deserialize::deserialize"
+    )]
     pub(crate) worn_id: Option<u32>,
 }
 
-pub(crate) fn wear(scene: Binding, args: Value) -> DriverResult<Value> {
-    let invalid = || {
-        DriverError::new(
-            "invalid_params",
-            "Expected character and both equipment endpoints",
-        )
-    };
-    let fields = args
-        .as_object()
-        .filter(|fields| fields.len() == 5)
-        .ok_or_else(invalid)?;
-    let template = |key| {
-        let field: &Value = fields.get(key)?;
-        if field.is_null() {
-            Some(None)
-        } else {
-            field
-                .as_u64()
-                .and_then(|id| u32::try_from(id).ok())
-                .filter(|id| (3..u32::MAX).contains(id))
-                .map(Some)
+impl WearItem {
+    pub(crate) fn destination(&self) -> DriverResult<usize> {
+        let (character, container, bag_slot, bag_id, worn_id) = (
+            self.character,
+            self.container,
+            self.bag_slot,
+            self.bag_id,
+            self.worn_id,
+        );
+        let part = &self.part;
+
+        let invalid = || {
+            DriverError::new(
+                "invalid_params",
+                "Expected different endpoints in the selected inventory",
+            )
+        };
+        let worn_slot = container.part(part).ok_or_else(invalid)?;
+        let rune = matches!(container, WearContainer::Talisman) && worn_slot >= 320;
+        if character == 0
+            || bag_id == worn_id
+            || !container.can_wear_from(bag_slot, worn_slot)
+            || bag_id
+                .into_iter()
+                .chain(worn_id)
+                .any(|id| !(3..u32::MAX).contains(&id))
+            || rune
+                && if bag_slot == 0 {
+                    bag_id.is_some()
+                } else {
+                    bag_id.is_none() || worn_id.is_some()
+                }
+        {
+            return Err(invalid());
         }
-    };
-    let character = args["characterId"]
-        .as_u64()
-        .and_then(|id| u32::try_from(id).ok())
-        .filter(|id| *id != 0)
-        .ok_or_else(invalid)?;
-    let bag_slot = args["bagSlot"]
-        .as_u64()
-        .filter(|slot| (9..=64).contains(slot))
-        .ok_or_else(invalid)? as usize;
-    let bag_id = template("bagItemId").ok_or_else(invalid)?;
-    let worn_id = template("wornItemId").ok_or_else(invalid)?;
-    let part = args["wornSlot"].as_str().ok_or_else(invalid)?.to_owned();
-    wear_item(
-        scene,
-        WearItem {
-            character,
-            container: WearContainer::Main,
-            bag_slot,
-            bag_id,
-            part,
-            worn_id,
-        },
-    )
+        Ok(worn_slot)
+    }
 }
 
 pub(crate) fn wear_item(scene: Binding, requested: WearItem) -> DriverResult<Value> {
+    let worn_slot = requested.destination()?;
     let WearItem {
         character,
         container,
@@ -526,35 +548,12 @@ pub(crate) fn wear_item(scene: Binding, requested: WearItem) -> DriverResult<Val
         part,
         worn_id,
     } = requested;
-    let invalid = || {
-        DriverError::new(
-            "invalid_params",
-            "Expected different endpoints in the selected inventory",
-        )
-    };
-    let worn_slot = container.part(&part).ok_or_else(invalid)?;
     let rune = matches!(container, WearContainer::Talisman) && worn_slot >= 320;
-    if character == 0
-        || bag_id == worn_id
-        || !container.can_wear_from(bag_slot, worn_slot)
-        || bag_id
-            .into_iter()
-            .chain(worn_id)
-            .any(|id| !(3..u32::MAX).contains(&id))
-        || rune
-            && if bag_slot == 0 {
-                bag_id.is_some()
-            } else {
-                bag_id.is_none() || worn_id.is_some()
-            }
-    {
-        return Err(invalid());
-    }
     window_thread::call(move || {
         let base = binding()
             .filter(|&base| wear_supported() && container.matches_build(base))
             .ok_or_else(unavailable)?;
-        let (actor, _) = town_actor(scene, base).ok_or_else(unavailable)?;
+        let (actor, owner) = town_actor(scene, base).ok_or_else(unavailable)?;
         let bag = container.model(base).ok_or_else(unavailable)?;
         let identify = |object| match object {
             Some(object) => item(base, object)
@@ -579,12 +578,20 @@ pub(crate) fn wear_item(scene: Binding, requested: WearItem) -> DriverResult<Val
                 "Re-read the character and both endpoints",
             ));
         }
-        if matches!(container, WearContainer::Main) && worn_slot == OFFHAND_SLOT
+        if matches!(container, WearContainer::Main)
+            && worn_slot == OFFHAND_SLOT
             && word(actor + ACTOR_JOB).ok_or_else(unavailable)? == KNIGHT_JOB
         {
             return Err(DriverError::new(
                 "unsupported",
                 "Knight shields are managed by the shield window",
+            ));
+        }
+        if town_actor(scene, base) != Some((actor, owner)) || word(actor + 0x1fc) != Some(character)
+        {
+            return Err(DriverError::new(
+                "slot_changed",
+                "The current character changed",
             ));
         }
         let accepted = if rune {
@@ -612,7 +619,7 @@ pub(crate) fn wear_item(scene: Binding, requested: WearItem) -> DriverResult<Val
             ));
         }
         Ok(
-            json!({"status":"dispatched","characterId":character,"container":container.name(),
+            json!({"dispatched":true,"characterId":character,"container":container.name(),
             "bagSlot":(!auto_return).then_some(bag_slot),"wornSlot":part,"transport":"native_inventory"}),
         )
     })
@@ -624,33 +631,108 @@ pub(crate) fn sample(
 ) -> DriverResult<Vec<PanelSnapshot>> {
     window_thread::call(move || {
         let base = binding().ok_or_else(unavailable)?;
-        let actor = town_actor(scene, base);
-        let name = actor.and_then(|(actor, _)| character_name(actor));
-        let snapshots: Vec<_> = queries
-            .iter()
-            .map(|(panel, slots)| {
-                let ((actor, _), name) = actor.zip(name.as_deref())?;
-                snapshot(base, actor, name, *panel, slots)
-            })
-            .collect();
-        let same_actor = town_actor(scene, base) == actor;
-        Ok(queries
-            .into_iter()
-            .zip(snapshots)
-            .map(|((panel, _), snapshot)| {
-                snapshot
-                    .filter(|_| same_actor)
-                    .unwrap_or_else(|| PanelSnapshot {
-                        panel,
-                        character: None,
-                        status: PanelStatus::NotLoaded,
-                        source: None,
-                        slots: vec![],
-                        containers: Default::default(),
-                    })
-            })
-            .collect())
+        Ok(sample_panels(
+            queries,
+            || {
+                let (actor, owner) = town_actor(scene, base)?;
+                let character = word(actor + 0x1fc).filter(|id| *id > 0)?;
+                Some((actor, owner, character))
+            },
+            character_name,
+            |actor, name, panel, slots| snapshot(base, actor, name, panel, slots),
+        ))
     })
+}
+
+// The entire request runs in one game-thread callback. Even a reused address
+// must still belong to the same character and native owner after the last read.
+fn sample_panels(
+    queries: Vec<(PanelKind, Vec<String>)>,
+    mut identity: impl FnMut() -> Option<(usize, usize, u32)>,
+    name: impl FnOnce(usize) -> Option<String>,
+    mut read: impl FnMut(usize, &str, PanelKind, &[String]) -> Option<PanelSnapshot>,
+) -> Vec<PanelSnapshot> {
+    let before = identity();
+    let name = before.and_then(|(actor, _, _)| name(actor));
+    let snapshots: Vec<_> = queries
+        .iter()
+        .map(|(panel, slots)| {
+            let ((actor, _, _), name) = before.zip(name.as_deref())?;
+            read(actor, name, *panel, slots)
+        })
+        .collect();
+    let same = before.is_some() && before == identity();
+    queries
+        .into_iter()
+        .zip(snapshots)
+        .map(|((panel, _), snapshot)| {
+            snapshot.filter(|_| same).unwrap_or_else(|| PanelSnapshot {
+                panel,
+                character: None,
+                status: PanelStatus::NotLoaded,
+                source: None,
+                slots: vec![],
+                containers: Default::default(),
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn s9a5_panel_batch_samples_identity_twice_and_discards_a_replaced_actor() {
+    for after in [
+        Some((3, 4, 7)),
+        Some((3, 4, 8)),
+        Some((3, 8, 7)),
+        Some((9, 4, 7)),
+        None,
+    ] {
+        let mut checks = 0;
+        let mut reads = 0;
+        let queries = vec![
+            (PanelKind::Inventory, vec!["9".into()]),
+            (PanelKind::Equipment, vec!["weapon".into()]),
+            (PanelKind::Avatar, vec!["bag:1".into()]),
+        ];
+        let before = Some((3, 4, 7));
+        let rows = sample_panels(
+            queries,
+            || {
+                checks += 1;
+                if checks == 1 {
+                    before
+                } else {
+                    after
+                }
+            },
+            |_| Some("Example".into()),
+            |_, name, panel, requested| {
+                reads += 1;
+                assert_eq!(requested.len(), 1);
+                Some(PanelSnapshot {
+                    panel,
+                    character: Some(name.into()),
+                    status: PanelStatus::Loaded,
+                    source: None,
+                    slots: vec![PanelSlot {
+                        slot: requested[0].clone(),
+                        ..PanelSlot::default()
+                    }],
+                    containers: Default::default(),
+                })
+            },
+        );
+        assert_eq!((checks, reads, rows.len()), (2, 3, 3));
+        for row in rows {
+            if after == before {
+                assert_eq!(row.status, PanelStatus::Loaded);
+                assert_eq!(row.slots[0].occupancy, Occupancy::Unknown);
+            } else {
+                assert_eq!(row.status, PanelStatus::NotLoaded);
+                assert!(row.character.is_none() && row.slots.is_empty());
+            }
+        }
+    }
 }
 
 fn jade_worn(actor: usize, slot: usize) -> Option<Option<usize>> {
@@ -699,13 +781,7 @@ fn slot_value(base: usize, slot: usize, part: &str, object: Option<Option<usize>
     json!({"slot":slot,"part":part,"occupancy":occupancy,"itemId":template,"count":count})
 }
 
-pub(crate) fn wearables(scene: Binding, args: Value) -> DriverResult<Value> {
-    let group = args
-        .as_object()
-        .filter(|fields| fields.len() == 1)
-        .and_then(|fields| WearContainer::parse(fields.get("container")?.as_str()?))
-        .filter(|group| !matches!(group, WearContainer::Main | WearContainer::Avatar))
-        .ok_or_else(|| DriverError::new("invalid_params", "Expected pet, talisman, or jade"))?;
+pub(crate) fn wearables(scene: Binding, group: WearContainer) -> DriverResult<Value> {
     window_thread::call(move || {
         let base = binding()
             .filter(|&base| group.matches_build(base))
@@ -740,63 +816,225 @@ pub(crate) fn wearables(scene: Binding, args: Value) -> DriverResult<Value> {
                     .collect();
                 json!({"slots":slots,"worn":worn})
             }
-            _ => unreachable!(),
+            WearContainer::Main | WearContainer::Avatar => {
+                let bag = group.model(base).ok_or_else(unavailable)?;
+                let (range, parts, offset) = if group == WearContainer::Main {
+                    (9..65, &PARTS[..], 12)
+                } else {
+                    (
+                        0..crate::avatar_inventory::BAG_SIZE as usize,
+                        &crate::avatar_inventory::PARTS[..],
+                        0,
+                    )
+                };
+                let slots = range
+                    .map(|index| slot_value(base, index, group.name(), bag.object(index)))
+                    .collect::<Vec<_>>();
+                let worn = parts
+                    .iter()
+                    .enumerate()
+                    .map(|(index, part)| {
+                        let slot = offset + index;
+                        slot_value(base, slot, part, worn_object(actor.0, slot))
+                    })
+                    .collect::<Vec<_>>();
+                json!({"slots":slots,"worn":worn})
+            }
         };
-        if town_actor(scene, base) != Some(actor) {
+        if town_actor(scene, base) != Some(actor) || word(actor.0 + 0x1fc) != Some(character) {
             return Err(unavailable());
         }
         Ok(json!({"characterId":character,"container":group.name(),"inventory":records}))
     })
 }
 
-fn warehouse(base: usize, account: bool) -> Option<Value> {
-    let (bag, capacity, max) = if account {
-        (ACCOUNT, word(base + ACCOUNT_CAPACITY)?, 240)
-    } else {
-        let tier = word(base + PERSONAL_TIER)?.checked_sub(1)?;
-        if tier >= 17 {
-            return None;
-        }
-        (
-            PERSONAL,
-            word(base + PERSONAL_TIERS + tier as usize * 16)?,
-            264,
-        )
-    };
-    if capacity > max {
-        return None;
-    }
-    let bag = Bag::open(base, bag, max)?;
-    let mut items = Vec::new();
-    for slot in 0..capacity as usize {
-        if let Some(object) = bag.object(slot)? {
-            let (template, count) = item(base, object).unzip();
-            items.push(json!({"slot":slot,"itemId":template,"count":count}));
-        }
-    }
-    let mut result = json!({"capacity":capacity,"items":items});
-    if account {
-        result["gold"] = json!(word(base + ACCOUNT_GOLD)?);
-    }
-    Some(result)
+struct Warehouse {
+    bag: Bag,
+    capacity: u32,
+    owner_ref: String,
+    warehouse_ref: String,
+    account: bool,
 }
 
-pub(crate) fn warehouses(scene: Binding) -> DriverResult<Value> {
+impl Warehouse {
+    fn load(
+        base: usize,
+        account: bool,
+        epoch: u64,
+        owner: (usize, usize),
+        character: u32,
+    ) -> Option<Self> {
+        let (bag, capacity, max) = if account {
+            (ACCOUNT, word(base + ACCOUNT_CAPACITY)?, 240)
+        } else {
+            let tier = word(base + PERSONAL_TIER)?.checked_sub(1)?;
+            if tier >= 17 {
+                return None;
+            }
+            (
+                PERSONAL,
+                word(base + PERSONAL_TIERS + tier as usize * 16)?,
+                264,
+            )
+        };
+        if capacity > max {
+            return None;
+        }
+        let bag = Bag::open(base, bag, max)?;
+
+        let owner_ref = reference("owner", epoch, (owner, character, account));
+        let warehouse_ref = reference(
+            "warehouse",
+            epoch,
+            (&owner_ref, bag.model, bag.entries, capacity),
+        );
+        Some(Self {
+            bag,
+            capacity,
+            owner_ref,
+            warehouse_ref,
+            account,
+        })
+    }
+
+    fn rows(&self, base: usize, include_empty: bool) -> Vec<Value> {
+        let mut items = Vec::new();
+        for slot in 0..self.capacity as usize {
+            match self.bag.object(slot) {
+                Some(Some(object)) => {
+                    let (template, count) = item(base, object).unzip();
+                    items.push(
+                        json!({"slot":slot,"occupancy":"occupied","itemId":template,"count":count}),
+                    );
+                }
+                Some(None) if include_empty => {
+                    items.push(json!({"slot":slot,"occupancy":"empty","itemId":null,"count":null}))
+                }
+                Some(None) => {}
+                None => items
+                    .push(json!({"slot":slot,"occupancy":"unknown","itemId":null,"count":null})),
+            }
+        }
+        items
+    }
+
+    fn describe(&self) -> Value {
+        json!({"ownerRef":self.owner_ref,"warehouseRef":self.warehouse_ref,
+            "owner":if self.account {"account"} else {"personal"},
+            "container":if self.account {"account_vault"} else {"personal_vault"},
+            "capacity":self.capacity})
+    }
+
+    fn matches(&self, owner: &str, warehouse: &str) -> bool {
+        self.owner_ref == owner && self.warehouse_ref == warehouse
+    }
+}
+
+fn read_warehouse(
+    scene: Binding,
+    read: impl FnOnce(usize, u32, (usize, usize)) -> DriverResult<Value> + Send + 'static,
+) -> DriverResult<Value> {
     window_thread::call(move || {
         let base = binding().ok_or_else(unavailable)?;
         let actor = town_actor(scene, base).ok_or_else(unavailable)?;
         let character = word(actor.0 + 0x1fc)
             .filter(|id| *id > 0)
             .ok_or_else(unavailable)?;
-        let personal = warehouse(base, false).ok_or_else(unavailable)?;
-        let account = warehouse(base, true).ok_or_else(unavailable)?;
-        if town_actor(scene, base) != Some(actor) {
+        let value = read(base, character, actor)?;
+        if town_actor(scene, base) != Some(actor) || word(actor.0 + 0x1fc) != Some(character) {
             return Err(unavailable());
         }
-        Ok(json!({"characterId":character,"personal":personal,"account":account}))
+        Ok(value)
+    })
+}
+
+pub(crate) fn warehouses(scene: Binding, epoch: u64) -> DriverResult<Value> {
+    read_warehouse(scene, move |base, character, actor| {
+        let mut value = json!({"characterId":character});
+        let mut models = Vec::new();
+        for account in [false, true] {
+            let Some(model) = Warehouse::load(base, account, epoch, actor, character) else {
+                continue;
+            };
+            models.push(model.describe());
+            let (name, capacity) = if account {
+                value["warehouseGold"] = json!(word(base + ACCOUNT_GOLD));
+                ("account", "accountCapacity")
+            } else {
+                ("personal", "personalCapacity")
+            };
+            value[capacity] = json!(model.capacity);
+            value[name] = json!({"capacity":model.capacity,"items":model.rows(base,false)});
+        }
+        if models.is_empty() {
+            return Err(unavailable());
+        }
+        value["warehouses"] = Value::Array(models);
+        Ok(value)
+    })
+}
+
+fn warehouse_owner(
+    epoch: u64,
+    actor: (usize, usize),
+    character: u32,
+    expected: &str,
+) -> DriverResult<bool> {
+    [false, true]
+        .into_iter()
+        .find(|&account| reference("owner", epoch, (actor, character, account)) == expected)
+        .ok_or_else(|| DriverError::new("stale_context", "Warehouse owner changed"))
+}
+
+pub(crate) fn warehouse_slots(
+    scene: Binding,
+    epoch: u64,
+    owner: String,
+    warehouse: String,
+) -> DriverResult<Value> {
+    read_warehouse(scene, move |base, character, actor| {
+        let account = warehouse_owner(epoch, actor, character, &owner)?;
+        let target =
+            Warehouse::load(base, account, epoch, actor, character).ok_or_else(unavailable)?;
+        if !target.matches(&owner, &warehouse) {
+            return Err(DriverError::new(
+                "stale_context",
+                "The selected warehouse model changed",
+            ));
+        }
+        let mut value = target.describe();
+        value["characterId"] = json!(character);
+        value["slots"] = Value::Array(target.rows(base, true));
+        if target.account {
+            value["warehouseGold"] = json!(word(base + ACCOUNT_GOLD));
+        }
+        Ok(value)
     })
 }
 
 pub(crate) fn unavailable() -> DriverError {
     DriverError::new("not_loaded", "S9A5 inventory model is unavailable")
+}
+
+#[test]
+fn s9a5_warehouse_checks_owner_actor_and_model_independently() {
+    let actor = (1usize, 3usize);
+    let current = reference("owner", 5, (actor, 7u32, true));
+    assert!(warehouse_owner(5, actor, 7, &current).unwrap());
+    assert!(warehouse_owner(6, actor, 7, &current).is_err());
+    assert!(warehouse_owner(5, actor, 8, &current).is_err());
+    assert!(warehouse_owner(5, (1, 4), 7, &current).is_err());
+    let model = Warehouse {
+        bag: Bag {
+            model: 0,
+            entries: 0,
+        },
+        capacity: 0,
+        owner_ref: current.clone(),
+        warehouse_ref: "model".into(),
+        account: true,
+    };
+    assert!(model.matches(&current, "model"));
+    assert!(!model.matches(&current, "different"));
+    assert!(!model.matches("personal", "model"));
 }

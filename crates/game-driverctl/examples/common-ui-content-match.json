@@ -2,14 +2,14 @@
   "inputs": {"checkboxText":"启用选项","sliderValue":37,"entryIndex":1},
   "steps": [
     {"method":"ui.find","params":{"role":"button","name":{"$ref":"checkboxText"},"match":{"checked":false}},"capture":{"checkNode":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"set_checked","node":{"$ref":"checkNode"},"checked":true}}},
+    {"method":"biz","params":["act","ui.set_checked",{"node":{"$ref":"checkNode"},"checked":true},"--contract-version","1.0"]},
     {"method":"ui.wait","params":{"id":{"$ref":"checkNode"},"match":{"checked":true},"timeoutMs":1500},"assert":[{"path":"/node/id","equals":{"$ref":"checkNode"}}]},
     {"method":"ui.find","params":{"id":{"$ref":"checkNode"},"match":{"checked":false}},"assert":[{"path":"","equals":[]}]},
     {"method":"ui.find","params":{"role":"slider"},"capture":{"sliderNode":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"set_value","node":{"$ref":"sliderNode"},"value":{"$ref":"sliderValue"}}}},
+    {"method":"biz","params":["act","ui.set_value",{"node":{"$ref":"sliderNode"},"value":{"$ref":"sliderValue"}},"--contract-version","1.0"]},
     {"method":"ui.wait","params":{"id":{"$ref":"sliderNode"},"match":{"value":{"$ref":"sliderValue"}},"timeoutMs":1500},"assert":[{"path":"/node/id","equals":{"$ref":"sliderNode"}}]},
     {"method":"ui.find","params":{"role":"combo_box"},"capture":{"comboNode":"/0/id"}},
-    {"method":"act","params":{"action":{"kind":"select_entry","node":{"$ref":"comboNode"},"index":{"$ref":"entryIndex"}}}},
+    {"method":"biz","params":["act","ui.select_entry",{"node":{"$ref":"comboNode"},"index":{"$ref":"entryIndex"}},"--contract-version","1.0"]},
     {"method":"ui.wait","params":{"id":{"$ref":"comboNode"},"match":{"value":{"selectedIndex":{"$ref":"entryIndex"}}},"timeoutMs":1500},"assert":[{"path":"/node/id","equals":{"$ref":"comboNode"}}]}
   ]
 }

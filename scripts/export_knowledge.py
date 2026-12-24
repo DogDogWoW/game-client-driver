@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from check_driver_interface_reference import read_catalogs, unique_object
+
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC = "docs/接口参考/驱动协议.md"
@@ -20,7 +22,7 @@ EVIDENCE = "scripts/export_operation_evidence.py"
 GARDEN = "docs/使用指南/信号花园.md"
 PROTOCOL_SCOPE = ">=1.2.0 <1.3.0"
 CLI_SOURCE = "crates/game-driverctl/src"
-DNF_MODEL = "crates/driver-dnf/src/model.rs"
+REGISTRY = "crates/driver-dnf-core/src/registry.rs"
 S9 = "crates/driver-s9a5/src"
 S5 = "crates/driver-s5a3/src/driver.rs"
 MOCK = "crates/driver-mock/src"
@@ -32,10 +34,10 @@ INTERFACES = (
     ("common/actions", "动作方法、幂等、取消、替换与独立结果观察。", ["Driver 动作回执", "act", "action.status", "supersedesActionId", "stop_action"], (RUNTIME, f"{CLI_SOURCE}/session.rs")),
     ("common/cli", "Windows CLI 发现、命令透传、脚本、静默启动和正常退出。", ["game-driverctl", "Driver CLI 使用", "game-driverctl start", "wait.state"], (CLI, f"{CLI_SOURCE}/main.rs", f"{CLI_SOURCE}/scenario.rs", f"{CLI_SOURCE}/session.rs")),
     ("common/rust", "DriverV1 适配器及传输运行时公开函数。", ["DriverV1", "DriverRuntime", "serve_connection"], (API, RUNTIME)),
-    ("dnf/actions", "游戏服务端回归测试中的客户端动作、JSON 参数和结果核对。", ["客户端动作参数", "select_character", "equip_inventory_item", "press_binding_chord", "return_to_town"], (DNF_MODEL, f"{MOCK}/lib.rs")),
-    ("s9a5/client", "雾神版本接口目录。以实例握手为准。", ["雾神版本 Driver 接口"], (f"{S9}/lib.rs", "docs/版本适配/S9A5/读回约定.md")),
-    ("s5a3/client", "轻装上阵版本（S5A3）保留接口，未验证。", ["轻装上阵版本 Driver 接口", "S5A3 Driver 接口"], (S5,)),
-    ("testing/mock", "Mock 和备用 Mock 的测试扩展与事件语义。", ["Mock Driver 接口", "mock.navigation", "mock.update_room_enemy", "mock_alt.storage_state"], (f"{MOCK}/lib.rs", f"{MOCK}/enemies.rs")),
+    ("dnf/actions", "DNF 业务契约的实例发现、参数校验、调用与结果核对。", ["DNF 业务契约", "dnf.contracts", "dnf.query", "biz capabilities"], (REGISTRY, f"{CLI_SOURCE}/biz/mod.rs")),
+    ("s9a5/client", "雾神版本业务契约与旧意图迁移。以实例协商为准。", ["雾神版本 Driver 接口"], (f"{S9}/modules.rs", "crates/driver-s9a5/tests/coverage.json", "docs/版本适配/S9A5/读回约定.md")),
+    ("s5a3/client", "轻装上阵版本的业务契约与原生保护。以实际装配为准。", ["轻装上阵版本 Driver 接口", "S5A3 Driver 接口"], (S5, "crates/driver-s5a3/src/modules.rs")),
+    ("testing/mock", "Mock 和备用 Mock 的业务契约与模拟数据准备。", ["Mock Driver 接口", "fixture.select_character", "fixture.navigation", "fixture.update_room_enemy"], (f"{MOCK}/lib.rs", "crates/driver-mock/contracts/fixture.json")),
     ("testing/signal-garden", "本机 TCP 连接、独立状态与开关灯动作。", ["Signal Garden Driver", "signal_garden.set_lamp", "loopback-tcp"], ("crates/driver-signal-garden/src/main.rs", GARDEN)),
 )
 UNITS = (
@@ -78,7 +80,7 @@ def export_interfaces(commit, revision, files, contents, driver, documents):
         body = git("cat-file", "blob", f"{commit}:{doc}")
         markdown = body.decode()
         title = markdown.splitlines()[0].removeprefix("# ")
-        name_cells = re.findall(r"^\| (.*?) \|", markdown, re.M)
+        name_cells = re.findall(r"^\| (.*?) \|", markdown.split("\n## 原主线入口", 1)[0], re.M)
         names = re.findall(r"`([a-z][a-z0-9._/-]*)`", "\n".join(name_cells))
         content_path = f"content/interfaces/{module}.md"
         unit_path = f"units/interfaces/{module}.yaml"
@@ -108,11 +110,54 @@ def export_interfaces(commit, revision, files, contents, driver, documents):
         contents.append({"path": unit_path, "knowledge_ids": [identifier]})
 
 
+def export_catalogs(commit, revision, files, contents, index):
+    def read(path):
+        if path not in files:
+            files[path] = git("cat-file", "blob", f"{commit}:{path}")
+        return files[path]
+
+    paths = git("ls-tree", "-r", "--name-only", "-z", commit, "--",
+                "contracts", "crates/driver-mock/contracts").decode().split("\0")
+    definitions = read_catalogs(index, read, [path for path in paths if path.endswith(".json")])
+    for module, source in sorted(index["catalogs"].items()):
+        if module == "fixture":
+            continue  # Fixture has a separate, Mock-only interface unit.
+        rows = [row for key, row in sorted(definitions.items()) if row["module"] == module]
+        title = f"DNF 业务契约 · {module}"
+        summary = "静态契约目录。能力、版本、范围和证据以目标实例协商为准。"
+        lines = [f"# {title}", "", summary, "", f"权威定义位于 {source}。先读取 `dnf.contracts`。",
+                 "", "| 类型 | 标识 | 版本 | 参数 | 用途 |", "| --- | --- | --- | --- | --- |"]
+        for row in rows:
+            params = row["params"]
+            required = set(params.get("required", []))
+            fields = "、".join(f"`{name}`" + ("" if name in required else "?")
+                              for name in sorted(params.get("properties", {}))) or "`{}`"
+            description = " ".join(row["description"].split()).replace("|", "\\|")
+            lines.append(f"| {row['type']} | `{row['id']}` | {row['contractVersion']} | {fields} | {description} |")
+        identifier = f"driver.interfaces.dnf.{module}"
+        unit_path = f"units/interfaces/dnf/{module}.yaml"
+        content_path = f"content/interfaces/dnf/{module}.md"
+        files[content_path] = ("\n".join(lines) + "\n").encode()
+        files[unit_path] = encode_yaml({
+            "schema_version": "1.0", "id": identifier, "revision": revision, "type": "api",
+            "title": title, "summary": summary, "aliases": sorted({row["id"] for row in rows}),
+            "scope": {"domains": ["driver"], "game_ids": ["dnf"], "protocol_versions": [PROTOCOL_SCOPE]},
+            "content": {"format": "markdown", "path": content_path},
+            "activation": {"triggers": [], "default_projection": "operational",
+                           "projections": ["summary", "operational", "detailed", "source"]},
+            "governance": {"status": "verified", "confidence": "supported", "source_refs": [
+                {"repository": "game-client-driver", "commit": commit, "path": source,
+                 "content_hash": hashlib.sha256(read(source)).hexdigest(), "type": "source"}
+            ]},
+        })
+        contents.append({"path": unit_path, "knowledge_ids": [identifier]})
+
+
 def export(commit, version, output, driver="s9a5"):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version):
         raise ValueError("expected a semantic package version")
     commit = git("rev-parse", "--verify", "--end-of-options", commit + "^{commit}").decode().strip()
-    index = json.loads(git("cat-file", "blob", f"{commit}:{INTERFACE_INDEX}"))
+    index = json.loads(git("cat-file", "blob", f"{commit}:{INTERFACE_INDEX}"), object_pairs_hook=unique_object)
     interface_revision = index["revision"]
     snapshots = {
         path: git("cat-file", "blob", f"{commit}:{path}")
@@ -148,6 +193,7 @@ def export(commit, version, output, driver="s9a5"):
         })
         contents.append({"path": unit_path, "knowledge_ids": [unit_id]})
     export_interfaces(commit, interface_revision, files, contents, driver, index["documents"])
+    export_catalogs(commit, interface_revision, files, contents, index)
     files["manifest.yaml"] = encode_yaml({
         "schema_version": "1.0",
         "package": {"id": "driver.core", "name": "Game Client Driver", "kind": "driver", "version": version},

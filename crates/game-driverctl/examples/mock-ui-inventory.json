@@ -1,12 +1,13 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"include":"common-ui-inventory.json"},
-    {"method":"ui.read","params":{"nodeId":{"$ref":"inventoryModel"},"entries":{"offset":0,"limit":1}},"assert":[{"path":"/value/status","equals":"loaded"},{"path":"/value/itemCount","equals":4},{"path":"/value/nextOffset","equals":1},{"path":"/value/items/0/nodeId","equals":{"$ref":"stackNode"}}]},
+    {"method":"ui.read","params":{"nodeId":{"$ref":"inventoryModel"},"entries":{"offset":0,"limit":1}},"assert":[{"path":"/value/status","equals":"loaded"},{"path":"/value/itemCount","equals":5},{"path":"/value/nextOffset","equals":1},{"path":"/value/items/0/nodeId","equals":{"$ref":"stackNode"}}]},
     {"method":"panel.read","params":{"panel":"inventory","slots":["0"],"fields":["itemId","count"]},"capture":{"inventoryCursor":"/cursor"}},
-    {"method":"extension","params":{"name":"mock.set_stack_count","args":{"slot":"0","count":2}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"biz","params":["act","fixture.set_stack_count",{"slot":"0","count":2},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":true}]},
     {"method":"wait","params":{"cursor":{"$ref":"inventoryCursor"},"kinds":["inventory.slot_changed"],"data":{"slot":"0","before":{"count":3},"after":{"count":2}},"timeoutMs":3000},"assert":[{"path":"/event/data/after/itemId","equals":100003}]},
     {"method":"ui.read","params":{"nodeId":{"$ref":"stackNode"}},"assert":[{"path":"/value/itemId","equals":100003},{"path":"/value/count","equals":2}]},
-    {"method":"ui.find","params":{"name":"背包","role":"window"},"assert":[{"path":"","equals":[]}]}
+    {"method":"biz","params":["query","ui.panel_state",{"panel":"inventory"},"--contract-version","1.0"],"assert":[{"path":"/value/open","equals":false},{"path":"/value/windowRef","equals":null}]},
+    {"method":"ui.find","params":{"role":"window","visible":true},"assert":[{"path":"","equals":[]}]}
   ]
 }

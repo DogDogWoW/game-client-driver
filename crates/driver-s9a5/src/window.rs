@@ -1,4 +1,5 @@
-use driver_dnf::{DriverError, DriverResult};
+use dnf_native::{DriverError, DriverResult};
+use quiet_launch::window::{interactive_ready, startup_state, StartupState};
 use serde_json::{json, Value};
 use std::ptr;
 use windows_sys::core::BOOL;
@@ -10,19 +11,22 @@ use windows_sys::Win32::{
     },
     UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
-        IsWindowVisible, GW_OWNER,
+        IsHungAppWindow, IsWindowVisible, GW_OWNER,
     },
 };
 
 const MAIN_CLASS: &str = "地下城与勇士";
 
-fn belongs_to(window: HWND, pid: u32) -> bool {
+fn window_pid(window: HWND) -> Option<u32> {
+    if window.is_null() {
+        return None;
+    }
     let mut owner = 0;
-    (unsafe { GetWindowThreadProcessId(window, &mut owner) }) != 0 && owner == pid
+    (unsafe { GetWindowThreadProcessId(window, &mut owner) } != 0).then_some(owner)
 }
 
 fn main_candidate(window: HWND, pid: u32) -> bool {
-    if !belongs_to(window, pid)
+    if window_pid(window) != Some(pid)
         || unsafe { IsWindowVisible(window) } == 0
         || !unsafe { GetWindow(window, GW_OWNER) }.is_null()
     {
@@ -45,7 +49,7 @@ struct Windows {
 
 unsafe extern "system" fn visit(window: HWND, parameter: LPARAM) -> BOOL {
     let windows = unsafe { &mut *(parameter as *mut Windows) };
-    if belongs_to(window, windows.pid) && unsafe { IsWindowVisible(window) } != 0 {
+    if window_pid(window) == Some(windows.pid) && unsafe { IsWindowVisible(window) } != 0 {
         if unsafe { quiet_launch::window::on_screen(window) } {
             windows.visible_on_screen += 1;
         }
@@ -68,7 +72,36 @@ fn enumerate() -> Option<Windows> {
     ok.then_some(windows)
 }
 
-pub(crate) fn snapshot() -> Value {
+fn startup_ready(
+    scene: Option<&str>,
+    roster_ready: Option<bool>,
+    has_position: bool,
+    responding: Option<bool>,
+    on_screen: Option<bool>,
+) -> bool {
+    responding == Some(true)
+        && on_screen == Some(true)
+        && match scene {
+            Some("character_select") => roster_ready == Some(true),
+            Some("town") => has_position,
+            _ => false,
+        }
+}
+
+fn startup_fields(state: StartupState) -> (&'static str, Option<bool>) {
+    match state {
+        StartupState::Disabled => ("disabled", Some(false)),
+        StartupState::Active { .. } => ("active", Some(true)),
+        StartupState::Released => ("released", Some(false)),
+        StartupState::Unknown => ("unknown", None),
+    }
+}
+
+pub(crate) fn snapshot(
+    scene: Option<&str>,
+    roster_ready: Option<bool>,
+    has_position: bool,
+) -> Value {
     let windows = enumerate();
     let ready = windows.as_ref().and_then(|windows| {
         (!windows.ambiguous).then(|| main_candidate(windows.main, windows.pid))
@@ -77,15 +110,70 @@ pub(crate) fn snapshot() -> Value {
         .as_ref()
         .filter(|_| ready == Some(true))
         .map(|w| w.main);
+    let responding = main.map(|window| unsafe { IsHungAppWindow(window) } == 0);
+    let on_screen = main.map(|window| unsafe { quiet_launch::window::on_screen(window) });
+    if startup_ready(scene, roster_ready, has_position, responding, on_screen) {
+        interactive_ready();
+    }
+    let (startup, active) = startup_fields(startup_state());
     let foreground = unsafe { GetForegroundWindow() };
+    let foreground_pid = window_pid(foreground);
     json!({
         "ready": ready,
+        "responding": responding,
         "visible": main.map(|window| unsafe { IsWindowVisible(window) } != 0),
-        "foreground": main.map(|window| window == foreground),
-        "onScreen": main.map(|window| unsafe { quiet_launch::window::on_screen(window) }),
-        "foregroundProcess": (!foreground.is_null()).then(|| belongs_to(foreground, std::process::id())),
+        "foreground": main.zip(foreground_pid).map(|(window, _)| window == foreground),
+        "onScreen": on_screen,
+        "foregroundProcess": foreground_pid.map(|pid| pid == std::process::id()),
         "visibleOnScreenCount": windows.map(|windows| windows.visible_on_screen),
+        "quietStartupState": startup,
+        "quietStartupActive": active,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_requires_a_responsive_window_and_current_native_evidence() {
+        let yes = Some(true);
+        let select = Some("character_select");
+        let town = Some("town");
+        assert!(startup_ready(select, yes, false, yes, yes));
+        assert!(startup_ready(town, Some(false), true, yes, yes));
+        // A missing log or binding leaves the scene unknown. A log alone
+        // cannot show that the native roster is ready for interaction.
+        assert!(!startup_ready(None, None, false, yes, yes));
+        assert!(!startup_ready(town, Some(false), false, yes, yes));
+        assert!(!startup_ready(Some("dungeon"), yes, true, yes, yes));
+        for unavailable in [None, Some(false)] {
+            assert!(!startup_ready(select, unavailable, true, yes, yes));
+            assert!(!startup_ready(select, yes, false, unavailable, yes));
+            assert!(!startup_ready(town, None, true, yes, unavailable));
+        }
+    }
+
+    #[test]
+    fn startup_fields_do_not_confuse_disabled_or_unconfirmed_with_released() {
+        for (state, name, active) in [
+            (StartupState::Disabled, "disabled", Some(false)),
+            (
+                StartupState::Active { interactive: true },
+                "active",
+                Some(true),
+            ),
+            (
+                StartupState::Active { interactive: false },
+                "active",
+                Some(true),
+            ),
+            (StartupState::Released, "released", Some(false)),
+            (StartupState::Unknown, "unknown", None),
+        ] {
+            assert_eq!(startup_fields(state), (name, active));
+        }
+    }
 }
 
 pub(crate) fn main() -> DriverResult<HWND> {
@@ -100,7 +188,7 @@ pub(crate) fn main() -> DriverResult<HWND> {
         })
 }
 
-pub(crate) fn key_scan(key: &str) -> DriverResult<u8> {
+pub(crate) fn virtual_key(key: &str) -> DriverResult<u16> {
     let key = key.to_ascii_uppercase();
     let vk = match key.as_str() {
         "ESC" | "ESCAPE" => VK_ESCAPE,
@@ -116,6 +204,11 @@ pub(crate) fn key_scan(key: &str) -> DriverResult<u8> {
             _ => return Err(DriverError::new("unsupported_key", "Unsupported S9A5 key")),
         },
     };
+    Ok(vk)
+}
+
+pub(crate) fn key_scan(key: &str) -> DriverResult<u8> {
+    let vk = virtual_key(key)?;
     let window = main()?;
     let thread = unsafe { GetWindowThreadProcessId(window, ptr::null_mut()) };
     let layout = unsafe { GetKeyboardLayout(thread) };

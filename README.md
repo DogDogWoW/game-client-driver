@@ -12,7 +12,7 @@
 
 如果你要在服务端项目里管理多个回归步骤，建议从 [Framework 的快速开始](https://github.com/DogDogWoW/game-automation-framework/blob/master/docs/快速开始.md) 进入。它按项目下载 Driver，接入真实客户端时还能备份和恢复配置。只想检查一次客户端读数，或已有自己的测试脚本，可以直接使用下面的原生工具。
 
-在 Windows x64 上下载同一版本的 [工具包](https://github.com/DogDogWoW/game-client-driver/releases/download/v1.0.0/driver-tools-windows-x64.zip) 和 [Mock 包](https://github.com/DogDogWoW/game-client-driver/releases/download/v1.0.0/driver-mock-windows-x64.zip)，按[预编译组件](docs/使用指南/预编译组件.md)校验后分别解压。直接使用发行包无需安装 Rust 或 Python。
+在 Windows x64 上取得同一候选或发行中的 `driver-tools-windows-x64.zip` 和 `driver-mock-windows-x64.zip`，按[预编译组件](docs/使用指南/预编译组件.md)校验后分别解压。用 `version --json` 核对 `dnf_contracts` 为 `1.0`。直接使用发行包无需安装 Rust 或 Python。
 
 在 Mock 解压目录打开 PowerShell 并运行 `.\driver-mock.exe`。保留这个窗口，在工具包的解压目录打开第二个窗口。
 
@@ -33,9 +33,9 @@ $mockPid = [int](Read-Host '输入本轮 Mock 的进程号')
 
 ## 接入实际客户端
 
-[雾神版本（S9A5）](docs/版本适配/S9A5/接入指南.md)使用带 GameNative（SPV1）宿主的 Windows x64 客户端测试副本。可由 [Framework 安装插件](https://github.com/DogDogWoW/game-automation-framework/blob/master/docs/版本适配/S9A5/接入指南.md)，也可下载[雾神插件包](https://github.com/DogDogWoW/game-client-driver/releases/download/v1.0.0/driver-s9a5-windows-x64.zip)自行配置。一个副本选择一种管理方式。
+[雾神版本（S9A5）](docs/版本适配/S9A5/接入指南.md)使用带 GameNative（SPV1）宿主的 Windows x64 客户端测试副本。可由 [Framework 安装插件](https://github.com/DogDogWoW/game-automation-framework/blob/master/docs/版本适配/S9A5/接入指南.md)，也可取得与工具配套的 `driver-s9a5-windows-x64.zip` 自行配置。一个副本选择一种管理方式。
 
-启动测试副本后，先用 `sessions` 找到目标，核对进程路径，再依次调用 `ping`、`info`、`state`。[只读验证](docs/版本适配/S9A5/只读验证.md)给出了命令和判断条件。正式插件的[实机验收](https://github.com/DogDogWoW/game-automation-framework/actions/runs/49781684519)覆盖初始化、协议和状态读取。角色数据及服务端持久化需要在具体用例中另行验证。
+启动测试副本后，先用 `sessions` 找到目标，核对进程路径，再依次调用 `ping`、`info`、`state`。[只读验证](docs/版本适配/S9A5/只读验证.md)给出了命令和判断条件。历史 v1.0.0 插件的[实机验收](https://github.com/DogDogWoW/game-automation-framework/actions/runs/49781684519)覆盖初始化、协议和状态读取。角色数据及服务端持久化需要在具体用例中另行验证。
 
 ## 接入 Agent
 
@@ -111,9 +111,12 @@ flowchart TB
         API -.-> Core["automation-core<br/>公共类型与协议模型"]
     end
     subgraph Game["游戏公共适配层"]
-        Model["driver-dnf<br/>公共数据模型与动作定义"]
+        Model["driver-dnf-core<br/>实例契约注册与分发"]
+        Contract["driver-contract<br/>静态契约解析与校验"]
     end
     API --> Model
+    Model -.-> Contract
+    CLI -.-> Contract
     subgraph Versions["客户端版本与模拟实现"]
         S9["driver-s9a5<br/>雾神版本"]
         S5["driver-s5a3<br/>轻装上阵版本"]
@@ -141,7 +144,7 @@ flowchart TB
 | 基础层 | `automation-core` | 公共数据类型、协议、事件及错误定义 |
 | 接口层 | `driver-api` | DriverV1、能力声明及公共接口 |
 | 运行时 | `automation-runtime` | 通信、会话、动作调度、事件订阅及恢复 |
-| 游戏公共层 | `driver-dnf` | 不同客户端版本共享的数据结构与操作语义 |
+| 游戏公共层 | `driver-contract`、`driver-dnf-core` | 静态契约校验与实例的业务发现、绑定和派发 |
 | 版本适配层 | `driver-s9a5`、`driver-s5a3` | 对应版本的客户端实现 |
 | 模拟与示例 | `driver-mock`、`driver-signal-garden` | 接口调试、自动化测试及其他游戏接入示例 |
 | 命令行工具 | `game-driverctl` | 实例管理、接口调用及测试用例执行 |

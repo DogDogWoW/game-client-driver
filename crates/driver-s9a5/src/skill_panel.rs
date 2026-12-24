@@ -1,18 +1,15 @@
 use crate::{
     game_menu::{active_popup, popup_binding, popup_range},
+    inventory,
     learning_dialog::{self, Dialog},
     native::{pointer, read},
     roster::Binding,
-    window_thread,
+    skill_bar, window_thread,
 };
-use driver_dnf::{DriverError, DriverResult};
+use driver_api::{DriverError, DriverResult};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
 
-pub(crate) const EXTENSION: &str = "s9a5.skill_panel_scroll";
-pub(crate) const SELECT_EXTENSION: &str = "s9a5.skill_panel_select";
-pub(crate) const DRAFT_EXTENSION: &str = "s9a5.skill_panel_draft";
-pub(crate) const LEARN_EXTENSION: &str = "s9a5.skill_panel_learn";
 const POPUP: usize = 1153;
 const PANEL_TABLE: usize = 0x924_0D38;
 const PANEL_SINK_TABLE: usize = 0x924_1080;
@@ -70,29 +67,9 @@ pub(crate) fn draft_supported() -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Direction {
+pub(crate) enum Direction {
     Increase,
     Decrease,
-}
-
-impl Direction {
-    fn parse(value: Option<&Value>) -> Option<Self> {
-        match value {
-            None => Some(Self::Increase),
-            Some(value) => match value.as_str() {
-                Some("increase") => Some(Self::Increase),
-                Some("decrease") => Some(Self::Decrease),
-                _ => None,
-            },
-        }
-    }
-
-    fn delta(self) -> i32 {
-        match self {
-            Self::Increase => 1,
-            Self::Decrease => -1,
-        }
-    }
 }
 
 fn learn_binding() -> Option<usize> {
@@ -253,45 +230,259 @@ fn decrease(base: usize, panel: usize, grid: usize, skill: u32, before: u32) -> 
     Ok(())
 }
 
-pub(crate) fn draft(scene: Binding, args: Value) -> DriverResult<Value> {
-    let invalid = || {
-        DriverError::new(
-            "invalid_params",
-            "Expected an empty object or skill_id, expected_level and optional direction",
-        )
-    };
-    let args = args.as_object().ok_or_else(invalid)?;
-    let request = if args.is_empty() {
-        None
-    } else {
-        let field = |name| {
-            args.get(name)
-                .and_then(Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
-                .ok_or_else(invalid)
+fn stale() -> DriverError {
+    DriverError::new(
+        "stale_node",
+        "Read the current skill grid and its owner again",
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct Window {
+    sequence: u64,
+    current: Option<Grid>,
+}
+
+// This key stays inside the client. No native pointer is a public reference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Grid {
+    epoch: u64,
+    actor: (usize, usize),
+    panel: usize,
+    slider: usize,
+    grid: usize,
+    page: (u32, u32),
+    selected: Option<usize>,
+    position: u32,
+    max: u32,
+}
+
+impl Grid {
+    fn active(scene: Binding, base: usize, epoch: u64) -> Option<Self> {
+        let (panel, slider) = active_slider(base)?;
+        let grid = pointer(panel + 0x5d8)?;
+        let position = word(slider + 0x5f4)?;
+        let max = word(slider + 0x5f8)?;
+        (position <= max).then_some(Self {
+            epoch,
+            actor: inventory::town_actor(scene, base)?,
+            panel,
+            slider,
+            grid,
+            page: (word(grid + 0xb0)?, word(grid + 0xb4)?),
+            selected: pointer(grid + 0xc8),
+            position,
+            max,
+        })
+    }
+
+    fn same_owner(&self, scene: Binding, base: usize) -> bool {
+        inventory::town_actor(scene, base) == Some(self.actor)
+            && active_popup(base, POPUP, PANEL_TABLE) == Some(self.panel)
+            && pointer(self.panel + 0x5d8) == Some(self.grid)
+            && word(self.grid + 0xb0) == Some(self.page.0)
+            && word(self.grid + 0xb4) == Some(self.page.1)
+    }
+
+    fn require(&self, scene: Binding, base: usize) -> DriverResult<()> {
+        if Self::active(scene, base, self.epoch) != Some(*self) {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
+    fn lesson(self, base: usize, skill: u32, expected: u32, target: u32) -> bool {
+        let Some(cell) = self.selected else {
+            return false;
         };
-        if args.len() != 2 + usize::from(args.contains_key("direction")) {
-            return Err(invalid());
+        let Some(delta) = dnf_skill::level_delta(expected.into(), target.into()) else {
+            return false;
+        };
+        pointer(self.grid + 0xc8) == Some(cell)
+            && matching_cell(base, self.grid, skill) == Some(cell)
+            && single_pending_delta(self.grid, skill) == Some(delta)
+            && draft_level(base, cell) == Some(target)
+            && skill_bar::learned_level(base, self.actor, skill) == Some(expected)
+    }
+}
+
+fn button_state(base: usize, panel: usize) -> Option<[u8; 2]> {
+    let button = native_control(panel, LEARN_BUTTON)?;
+    (pointer(button)? == base + BUTTON_TABLE).then_some(())?;
+    read(button + 0xc0)
+}
+
+impl Window {
+    fn issue(&mut self, key: Grid) -> DriverResult<String> {
+        if self.current != Some(key) {
+            self.sequence = self.sequence.checked_add(1).ok_or_else(stale)?;
+            self.current = Some(key);
         }
-        let direction = Direction::parse(args.get("direction")).ok_or_else(invalid)?;
-        Some((field("skill_id")?, field("expected_level")?, direction))
-    };
+        Ok(format!("s9a5:grid:{}", self.sequence))
+    }
+
+    pub(crate) fn consume(&mut self, reference: &str, epoch: u64) -> DriverResult<Grid> {
+        if reference != format!("s9a5:grid:{}", self.sequence)
+            || self.current.is_none_or(|grid| grid.epoch != epoch)
+        {
+            return Err(stale());
+        }
+        self.current.take().ok_or_else(stale)
+    }
+
+    pub(crate) fn read_grid(
+        &mut self,
+        scene: Binding,
+        epoch: u64,
+    ) -> DriverResult<(Value, Value, bool)> {
+        let read = window_thread::call(move || {
+            let base = binding().ok_or_else(stale)?;
+            let actor = inventory::town_actor(scene, base).ok_or_else(stale)?;
+            let character = inventory::character_name(actor.0);
+            if popup_range(base, POPUP).is_some_and(|(first, end)| first == end) {
+                return Ok(None);
+            }
+            let key = Grid::active(scene, base, epoch).ok_or_else(stale)?;
+            let selection = select_binding() == Some(base);
+            let levels = selection && draft_binding() == Some(base);
+            let selected = key
+                .selected
+                .filter(|_| selection)
+                .and_then(|cell| cell_skill(base, cell));
+            let level = key
+                .selected
+                .filter(|_| levels)
+                .and_then(|cell| draft_level(base, cell));
+            let delta = selected.and_then(|skill| single_pending_delta(key.grid, skill));
+            let mut complete = levels;
+            let mut skills = Vec::new();
+            if selection {
+                if let Some(cells) = grid_cells(key.grid) {
+                    for entry in cells {
+                        let Some(cell) = pointer(entry) else {
+                            complete = false;
+                            continue;
+                        };
+                        let Some(skill) = cell_skill(base, cell) else {
+                            complete = false;
+                            continue;
+                        };
+                        let level = levels.then(|| draft_level(base, cell)).flatten();
+                        complete &= level.is_some();
+                        skills.push(json!({"skillId":skill,"level":level,"selected":Some(cell)==key.selected}));
+                    }
+                } else {
+                    complete = false;
+                }
+            }
+            key.require(scene, base)?;
+            let value = json!({"open":true,"data":{"position":key.position,"maxPosition":key.max,
+                "selectedSkillId":selected,"level":level,"pendingDelta":delta,"skills":skills}});
+            Ok(Some((key, value, character, complete)))
+        });
+        let (key, mut value, character, complete) = match read {
+            Ok(Some(result)) => result,
+            other => {
+                self.current = None;
+                other?;
+                return Ok((json!({"open":false}), json!({"levelSource":"draft"}), true));
+            }
+        };
+        value["windowRef"] = json!(self.issue(key)?);
+        Ok((
+            value,
+            json!({"character":character,"levelSource":"draft"}),
+            complete,
+        ))
+    }
+
+    pub(crate) fn read_learning(
+        &mut self,
+        scene: Binding,
+        epoch: u64,
+    ) -> DriverResult<(Value, Value)> {
+        let queried = window_thread::call(move || {
+            let base = learn_binding().ok_or_else(stale)?;
+            let actor = inventory::town_actor(scene, base).ok_or_else(stale)?;
+            let character = inventory::character_name(actor.0);
+            let scope = json!({"character":character,"levelSource":"learned"});
+            let dialog = Dialog::active(base).is_some();
+            let (begin, end) = popup_range(base, POPUP).ok_or_else(stale)?;
+            let Some(key) = Grid::active(scene, base, epoch) else {
+                return Ok((
+                    None,
+                    json!({"open":begin!=end,"confirmOpen":dialog,"ready":false,
+                    "bound":false,"step":null}),
+                    scope,
+                ));
+            };
+            let skill = key.selected.and_then(|cell| cell_skill(base, cell));
+            let level = key.selected.and_then(|cell| draft_level(base, cell));
+            let learned = skill.and_then(|id| skill_bar::learned_level(base, key.actor, id));
+            let button = button_state(base, key.panel);
+            let ready = character.is_some()
+                && button == Some([1, 1])
+                && matches!((skill,learned,level),(Some(id),Some(old),Some(new)) if key.lesson(base,id,old,new));
+            key.require(scene, base)?;
+            let mut value = json!({"open":true,"confirmOpen":false,"ready":ready,"bound":ready,
+                "selected":skill.is_some(),"step":ready.then_some("learn"),
+                "buttonVisible":button.map(|v|v[0]==1),"buttonEnabled":button.map(|v|v[1]==1)});
+            if let Some(id) = skill {
+                value["skillId"] = json!(id);
+            }
+            if let Some(level) = level {
+                value["level"] = json!(level);
+            }
+            if let Some(learned) = learned {
+                value["learnedLevel"] = json!(learned);
+            }
+            Ok((Some(key), value, scope))
+        });
+        let (key, mut learn, scope) = match queried {
+            Ok(row) => row,
+            Err(error) => {
+                self.current = None;
+                return Err(error);
+            }
+        };
+        if let Some(key) = key {
+            let reference = self.issue(key)?;
+            if learn["ready"] == true {
+                learn["windowRef"] = json!(reference);
+            }
+        } else {
+            self.current = None;
+        }
+        Ok((learning_value(learn), scope))
+    }
+}
+
+fn learning_value(learn: Value) -> Value {
+    json!({"learnDialog":learn["confirmOpen"],"learn":learn,"cost":null,"quests":null})
+}
+
+fn changed_after_submit() -> DriverError {
+    DriverError::new(
+        "OUTCOME_UNKNOWN",
+        "Read back the original skill action before proceeding",
+    )
+}
+
+pub(crate) fn draft(
+    scene: Binding,
+    key: Grid,
+    expected_skill: u32,
+    expected_level: u32,
+    direction: Direction,
+) -> DriverResult<Value> {
     window_thread::call(move || {
-        let unavailable =
-            || DriverError::new("not_loaded", "S9A5 active skill selection is unavailable");
-        if scene.scene() != Some("town") {
-            return Err(unavailable());
-        }
+        let unavailable = stale;
         let base = draft_binding().ok_or_else(unavailable)?;
-        let (panel, _) = active_slider(base).ok_or_else(unavailable)?;
-        let grid = pointer(panel + 0x5d8).ok_or_else(unavailable)?;
-        let cell = pointer(grid + 0xc8).ok_or_else(unavailable)?;
+        key.require(scene, base)?;
+        let Grid { panel, grid, .. } = key;
+        let cell = key.selected.ok_or_else(unavailable)?;
         let skill = cell_skill(base, cell).ok_or_else(unavailable)?;
         let before = draft_level(base, cell).ok_or_else(unavailable)?;
-        let Some((expected_skill, expected_level, direction)) = request else {
-            return Ok(json!({"skill_id":skill,"level":before,
-                "pending_delta":single_pending_delta(grid, skill)}));
-        };
         if expected_skill != skill
             || expected_level != before
             || matching_cell(base, grid, skill) != Some(cell)
@@ -320,44 +511,39 @@ pub(crate) fn draft(scene: Binding, args: Value) -> DriverResult<Value> {
                 edit(panel, &mut control, 2) != 0
             })
         };
-        let selected = active_slider(base)
-            .filter(|&(active, _)| active == panel)
-            .filter(|_| pointer(panel + 0x5d8) == Some(grid) && pointer(grid + 0xc8) == Some(cell));
-        let level = selected.and_then(|_| draft_level(base, cell));
-        let accepted =
-            accepted.unwrap_or_else(|| level.is_some() && level == before.checked_sub(1));
+
+        let selected = || {
+            key.same_owner(scene, base)
+                && active_slider(base) == Some((panel, key.slider))
+                && pointer(grid + 0xc8) == Some(cell)
+                && cell_skill(base, cell) == Some(skill)
+        };
+        if !selected() {
+            return Err(changed_after_submit());
+        }
+        let level = draft_level(base, cell).ok_or_else(changed_after_submit)?;
+        let accepted = accepted.unwrap_or_else(|| Some(level) == before.checked_sub(1));
         if direction == Direction::Decrease && accepted {
             select_skill(base, panel, skill);
+            if !selected() || draft_level(base, cell) != Some(level) {
+                return Err(changed_after_submit());
+            }
         }
-        let pending_delta = selected.and_then(|_| single_pending_delta(grid, skill));
+        let pending_delta = single_pending_delta(grid, skill);
         Ok(
-            json!({"status":"dispatched","skill_id":skill,"before_level":before,
-            "level":level,"accepted":accepted,"pending_delta":pending_delta}),
+            json!({"dispatched":true,"dispatchPath":"native_skill_editor","skillId":skill,
+            "beforeLevel":before,"level":level,"accepted":accepted,"pendingDelta":pending_delta}),
         )
     })
 }
 
-fn single_change(
-    base: usize,
-    panel: usize,
-    skill: u32,
-    level: u32,
-    direction: Direction,
-) -> Option<()> {
-    let grid = pointer(panel + 0x5d8)?;
-    let cell = pointer(grid + 0xc8)?;
-    (single_pending_delta(grid, skill)? == direction.delta()
-        && cell_skill(base, cell)? == skill
-        && draft_level(base, cell)? == level)
-        .then_some(())
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct Learning {
-    panel: usize,
+    pub(crate) epoch: u64,
+    key: Grid,
     skill: u32,
+    expected: u32,
     level: u32,
-    direction: Direction,
     dialog: Dialog,
 }
 
@@ -366,97 +552,116 @@ impl Learning {
         let Some(base) = learn_binding() else {
             return false;
         };
-        scene.scene() == Some("town")
-            && active_popup(base, POPUP, PANEL_TABLE) == Some(self.panel)
+        self.key.same_owner(scene, base)
             && Dialog::active(base) == Some(self.dialog)
-            && single_change(base, self.panel, self.skill, self.level, self.direction).is_some()
+            && self.key.lesson(base, self.skill, self.expected, self.level)
     }
 
     pub(crate) fn visible(self, scene: Binding) -> DriverResult<bool> {
         window_thread::call(move || Ok(self.matches(scene)))
     }
 
-    pub(crate) fn confirm(self, scene: Binding) -> DriverResult<driver_dnf::ActionOutcome> {
+    pub(crate) fn read(
+        self,
+        scene: Binding,
+        node: String,
+        listed: bool,
+    ) -> DriverResult<(Value, Value)> {
         window_thread::call(move || {
             if !self.matches(scene) {
                 return Err(learning_dialog::stale());
             }
+            let character =
+                inventory::character_name(self.key.actor.0).ok_or_else(learning_dialog::stale)?;
+            let mut learn = json!({"open":true,"confirmOpen":true,"bound":true,"ready":listed,
+                "step":"confirm","skillId":self.skill,"learnedLevel":self.expected,"level":self.level,
+                "selected":true,"confirmEnabled":true});
+            if listed {
+                learn["windowRef"] = json!(node);
+            }
+            Ok((
+                learning_value(learn),
+                json!({"character":character,"levelSource":"learned"}),
+            ))
+        })
+    }
+
+    pub(crate) fn confirm(
+        self,
+        scene: Binding,
+        character: String,
+        skill: u32,
+        expected: u32,
+        level: u32,
+    ) -> DriverResult<Value> {
+        if (self.skill, self.expected, self.level) != (skill, expected, level) {
+            return Err(learning_dialog::stale());
+        }
+        window_thread::call(move || {
+            if !self.matches(scene)
+                || inventory::character_name(self.key.actor.0).as_deref()
+                    != Some(character.as_str())
+            {
+                return Err(learning_dialog::stale());
+            }
             self.dialog.dispatch()?;
-            Ok(driver_dnf::ActionOutcome {
-                status: driver_dnf::ActionPhase::Dispatched,
-                detail: json!({"skill_id":self.skill,"level":self.level,
-                    "popupType":learning_dialog::POPUP,"transport":"native_ui"}),
-            })
+            Ok(
+                json!({"skillId":skill,"learnedLevel":expected,"level":level,"dispatched":true,
+                "popupType":learning_dialog::POPUP,"dispatchPath":"native_ui"}),
+            )
         })
     }
 }
 
 pub(crate) fn request_learn(
     scene: Binding,
-    args: Value,
+    key: Grid,
+    character: String,
+    skill: u32,
+    expected: u32,
+    level: u32,
 ) -> DriverResult<(Value, Option<Learning>)> {
-    let invalid = || {
-        DriverError::new(
-            "invalid_params",
-            "Expected skill_id, expected_level and optional direction",
-        )
-    };
-    let args = args
-        .as_object()
-        .filter(|args| args.len() == 2 + usize::from(args.contains_key("direction")))
-        .ok_or_else(invalid)?;
-    let field = |name| {
-        args.get(name)
-            .and_then(Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .ok_or_else(invalid)
-    };
-    let skill = field("skill_id")?;
-    let level = field("expected_level")?;
-    let direction = Direction::parse(args.get("direction")).ok_or_else(invalid)?;
     window_thread::call(move || {
-        let unavailable =
-            || DriverError::new("not_loaded", "S9A5 skill learning button is unavailable");
-        if scene.scene() != Some("town") {
-            return Err(unavailable());
-        }
-        let base = learn_binding().ok_or_else(unavailable)?;
-        let (panel, _) = active_slider(base).ok_or_else(unavailable)?;
-        single_change(base, panel, skill, level, direction).ok_or_else(|| {
-            DriverError::new(
+        let base = learn_binding().ok_or_else(stale)?;
+        key.require(scene, base)?;
+        if inventory::character_name(key.actor.0).as_deref() != Some(character.as_str())
+            || !key.lesson(base, skill, expected, level)
+        {
+            return Err(DriverError::new(
                 "draft_changed",
-                "Expected one draft level change in the requested direction for the selected S9A5 skill",
-            )
-        })?;
-        native_control(panel, LEARN_BUTTON)
-            .filter(|&button| {
-                pointer(button) == Some(base + BUTTON_TABLE)
-                    && read::<2>(button + 0xc0) == Some([1, 1])
-            })
-            .ok_or_else(unavailable)?;
+                "Expected a single, owned one-level draft",
+            ));
+        }
+        let panel = key.panel;
+        if button_state(base, panel) != Some([1, 1]) {
+            return Err(stale());
+        }
         let click: unsafe extern "system" fn(usize, u32, u32, usize) -> u32 =
             unsafe { std::mem::transmute(base + PANEL_HANDLER) };
-        // The skill panel's own listener dispatches the enabled Learning button.
         unsafe { click(panel + 0x4e8, LEARN_BUTTON, 13, 0) };
         let purpose = active_popup(base, learning_dialog::POPUP, learning_dialog::TABLE)
             .and_then(|popup| word(popup + 0x538));
-        let dialog = Dialog::active(base).map(|dialog| Learning {
-            panel,
-            skill,
-            level,
-            direction,
-            dialog,
-        });
+        let dialog = Dialog::active(base)
+            .map(|dialog| Learning {
+                epoch: key.epoch,
+                key,
+                skill,
+                expected,
+                level,
+                dialog,
+            })
+            .filter(|pending| pending.matches(scene));
         Ok((
-            json!({"status":"dispatched","skill_id":skill,"level":level,
-            "controlId": LEARN_BUTTON, "confirmation_purpose": purpose,
-            "learning_dialog_purpose": purpose == Some(learning_dialog::PURPOSE)}),
+            json!({"dispatched":true,"dispatchPath":"native_ui","skillId":skill,
+            "learnedLevel":expected,"level":level,"controlId":LEARN_BUTTON,
+            "confirmationPurpose":purpose,"learningDialogPurpose":purpose==Some(learning_dialog::PURPOSE),
+            "confirmationBound":dialog.is_some()}),
             dialog,
         ))
     })
 }
 
-fn matching_cell(base: usize, grid: usize, id: u32) -> Option<usize> {
+fn grid_cells(grid: usize) -> Option<std::iter::StepBy<std::ops::Range<usize>>> {
     let key = (word(grid + 0xb0)?, word(grid + 0xb4)?);
     let row = tree_node(pointer(grid + 8)?, |node| {
         Some(key.cmp(&(word(node + 0x20)?, word(node + 0x24)?)))
@@ -468,7 +673,11 @@ fn matching_cell(base: usize, grid: usize, id: u32) -> Option<usize> {
     if len % stride != 0 || len / stride > 512 {
         return None;
     }
-    let mut hits = (begin..end).step_by(stride).filter_map(|entry| {
+    Some((begin..end).step_by(stride))
+}
+
+fn matching_cell(base: usize, grid: usize, id: u32) -> Option<usize> {
+    let mut hits = grid_cells(grid)?.filter_map(|entry| {
         let cell = pointer(entry)?;
         (cell_skill(base, cell)? == id).then_some(cell)
     });
@@ -482,100 +691,108 @@ fn select_skill(base: usize, panel: usize, id: u32) {
     unsafe { select(panel, id) };
 }
 
-pub(crate) fn select(scene: Binding, args: Value) -> DriverResult<Value> {
-    let invalid = || {
-        DriverError::new(
-            "invalid_params",
-            "Expected an empty object or one skill_id from 0 to 511",
-        )
-    };
-    let args = args.as_object().ok_or_else(invalid)?;
-    let requested = if args.is_empty() {
-        None
-    } else {
-        Some(
-            args.get("skill_id")
-                .filter(|_| args.len() == 1)
-                .and_then(Value::as_u64)
-                .filter(|&skill| skill < 512)
-                .ok_or_else(invalid)? as u32,
-        )
-    };
+pub(crate) fn select(scene: Binding, key: Grid, id: u32, level: u32) -> DriverResult<Value> {
     window_thread::call(move || {
-        let unavailable =
-            || DriverError::new("not_loaded", "S9A5 active skill panel is unavailable");
-        if scene.scene() != Some("town") {
-            return Err(unavailable());
-        }
-        let base = select_binding().ok_or_else(unavailable)?;
-        let (panel, _) = active_slider(base).ok_or_else(unavailable)?;
-        let grid = pointer(panel + 0x5d8).ok_or_else(unavailable)?;
-        let previous = pointer(grid + 0xc8).and_then(|cell| cell_skill(base, cell));
-        let Some(id) = requested else {
-            return Ok(json!({"skill_id":previous}));
-        };
-        let cell = matching_cell(base, grid, id).ok_or_else(|| {
+        let base = draft_binding().ok_or_else(stale)?;
+        key.require(scene, base)?;
+        let cell = matching_cell(base, key.grid, id).ok_or_else(|| {
             DriverError::new(
                 "skill_unavailable",
-                "Skill is absent or ambiguous on the active S9A5 page",
+                "The requested skill is absent or ambiguous on this page",
             )
         })?;
-        select_skill(base, panel, id);
-        let selected = active_slider(base)
-            .filter(|&(active, _)| active == panel && pointer(active + 0x5d8) == Some(grid))
-            .and_then(|_| pointer(grid + 0xc8))
-            .filter(|&selected| selected == cell)
-            .and_then(|selected| cell_skill(base, selected));
-        Ok(json!({"status":"dispatched","before_skill_id":previous,"skill_id":selected}))
+        if draft_level(base, cell) != Some(level) {
+            return Err(stale());
+        }
+        let previous = key.selected.and_then(|cell| cell_skill(base, cell));
+        select_skill(base, key.panel, id);
+        if !key.same_owner(scene, base)
+            || active_slider(base) != Some((key.panel, key.slider))
+            || pointer(key.grid + 0xc8) != Some(cell)
+            || cell_skill(base, cell) != Some(id)
+            || draft_level(base, cell) != Some(level)
+        {
+            return Err(changed_after_submit());
+        }
+        Ok(
+            json!({"dispatched":true,"dispatchPath":"native_skill_grid","beforeSkillId":previous,"skillId":id,"level":level}),
+        )
     })
 }
 
-pub(crate) fn scroll(scene: Binding, args: Value) -> DriverResult<Value> {
-    let invalid = || {
-        DriverError::new(
-            "invalid_params",
-            "Expected an empty object or one nonnegative position",
-        )
-    };
-    let args = args.as_object().ok_or_else(invalid)?;
-    let requested = if args.is_empty() {
-        None
-    } else {
-        Some(
-            args.get("position")
-                .filter(|_| args.len() == 1)
-                .and_then(Value::as_u64)
-                .and_then(|position| i32::try_from(position).ok())
-                .ok_or_else(invalid)?,
-        )
-    };
+pub(crate) fn scroll(scene: Binding, key: Grid, requested: i32) -> DriverResult<Value> {
     window_thread::call(move || {
-        let unavailable = || DriverError::new("not_loaded", "S9A5 skill scrollbar is unavailable");
-        if scene.scene() != Some("town") {
-            return Err(unavailable());
-        }
-        let base = binding().ok_or_else(unavailable)?;
-        let (panel, slider) = active_slider(base).ok_or_else(unavailable)?;
-        let max = word(slider + 0x5f8).ok_or_else(unavailable)?;
-        let before = word(slider + 0x5f4)
-            .filter(|&position| position <= max)
-            .ok_or_else(unavailable)?;
-        let Some(requested) = requested else {
-            return Ok(json!({"position":before,"max_position":max}));
-        };
-        if requested as u32 > max {
+        let base = binding().ok_or_else(stale)?;
+        key.require(scene, base)?;
+        if requested < 0 || requested as u32 > key.max {
             return Err(DriverError::new(
                 "invalid_params",
-                "Scroll position exceeds the current skill bar range",
+                "Position exceeds the current scroll range",
             ));
         }
         let set_scroll: unsafe extern "system" fn(usize, i32) =
             unsafe { std::mem::transmute(base + SET_SCROLL) };
-        unsafe { set_scroll(panel, requested) };
-        let position = active_slider(base)
-            .filter(|&current| current == (panel, slider))
-            .and_then(|(_, slider)| word(slider + 0x5f4))
-            .filter(|&position| position <= max);
-        Ok(json!({"status":"dispatched","before":before,"position":position,"max_position":max}))
+        unsafe { set_scroll(key.panel, requested) };
+        let current = Grid::active(scene, base, key.epoch)
+            .filter(|v| {
+                v.actor == key.actor
+                    && v.panel == key.panel
+                    && v.slider == key.slider
+                    && v.grid == key.grid
+            })
+            .ok_or_else(changed_after_submit)?;
+        Ok(
+            json!({"dispatched":true,"dispatchPath":"native_skill_grid","before":key.position,
+            "position":current.position,"maxPosition":current.max}),
+        )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skill_grid_references_are_single_use_and_scope_bound() {
+        let mut window = Window::default();
+        let key = Grid {
+            epoch: 9,
+            actor: (1, 2),
+            panel: 3,
+            slider: 4,
+            grid: 5,
+            page: (0, 1),
+            selected: Some(6),
+            position: 0,
+            max: 8,
+        };
+        let first = window.issue(key).unwrap();
+        assert_eq!(first, window.issue(key).unwrap());
+        assert!(window.consume(&first, 10).is_err());
+        let next = window.issue(Grid { position: 1, ..key }).unwrap();
+        assert!(window.consume(&first, 9).is_err());
+        assert!(window.consume(&next, 9).is_ok());
+        assert!(window.consume(&next, 9).is_err());
+        let reopened = window.issue(key).unwrap();
+        assert_ne!(reopened, first);
+        assert_ne!(
+            window
+                .issue(Grid {
+                    actor: (2, 3),
+                    ..key
+                })
+                .unwrap(),
+            reopened
+        );
+        assert_ne!(window.issue(Grid { epoch: 10, ..key }).unwrap(), first);
+    }
+
+    #[test]
+    fn skill_learning_requires_one_exact_level_delta() {
+        assert_eq!(dnf_skill::level_delta(0, 1), Some(1));
+        assert_eq!(dnf_skill::level_delta(1, 0), Some(-1));
+        for (from, to) in [(1, 1), (0, 2), (4, 1), (u32::MAX, 0), (0, u32::MAX)] {
+            assert!(dnf_skill::level_delta(from.into(), to.into()).is_none());
+        }
+    }
 }

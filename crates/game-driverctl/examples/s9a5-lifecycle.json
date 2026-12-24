@@ -2,9 +2,7 @@
   "launch": {
     "mode": "visible_no_activate",
     "command": "REPLACE_WITH_CLIENT_EXE",
-    "args": [
-      "REPLACE_WITH_PRIVATE_TEST_ARGUMENT"
-    ],
+    "args": ["REPLACE_WITH_PRIVATE_TEST_ARGUMENT"],
     "cwd": "REPLACE_WITH_CLIENT_DIR",
     "timeoutMs": 30000,
     "closeOnFailure": true
@@ -13,68 +11,50 @@
     {
       "method": "info",
       "assert": [
-        {
-          "path": "/driver",
-          "equals": "s9a5"
-        },
-        {
-          "path": "/build",
-          "equals": "REPLACE_WITH_EXPECTED_BUILD"
-        }
+        {"path": "/driver", "equals": "s9a5"},
+        {"path": "/build", "equals": "REPLACE_WITH_EXPECTED_BUILD"}
       ]
     },
     {
       "method": "wait.state",
-      "params": {
-        "path": "/snapshot/details/client_window/ready",
-        "equals": true,
-        "timeoutMs": 90000
-      }
+      "params": {"path": "/snapshot/details/client_window/ready", "equals": true, "timeoutMs": 90000}
     },
     {
       "method": "wait.state",
-      "params": {
-        "path": "/snapshot/details/audio/status",
-        "equals": "muted",
-        "timeoutMs": 15000
-      }
+      "params": {"path": "/snapshot/details/audio/status", "equals": "muted", "timeoutMs": 15000}
     },
     {
       "method": "wait.state",
-      "params": {
-        "path": "/snapshot/details/character_select_entered",
-        "equals": true,
-        "timeoutMs": 90000
-      }
+      "params": {"path": "/snapshot/details/character_select_entered", "equals": true, "timeoutMs": 90000}
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/details/character_roster_ready", "equals": true, "timeoutMs": 90000}
+    },
+    {
+      "method": "wait.state",
+      "params": {"path": "/snapshot/details/client_window/quietStartupState", "equals": "released", "timeoutMs": 15000}
     },
     {
       "method": "state",
       "assert": [
-        {
-          "path": "/snapshot/details/client_window/onScreen",
-          "equals": true
-        },
-        {
-          "path": "/snapshot/details/client_window/foreground",
-          "equals": false
-        },
-        {
-          "path": "/snapshot/details/client_window/visible",
-          "equals": true
-        }
+        {"path": "/snapshot/scene", "equals": "character_select"},
+        {"path": "/snapshot/details/character_roster_ready", "equals": true},
+        {"path": "/snapshot/details/client_window/ready", "equals": true},
+        {"path": "/snapshot/details/client_window/responding", "equals": true},
+        {"path": "/snapshot/details/client_window/onScreen", "equals": true},
+        {"path": "/snapshot/details/client_window/foreground", "equals": false},
+        {"path": "/snapshot/details/client_window/foregroundProcess", "equals": false},
+        {"path": "/snapshot/details/client_window/visible", "equals": true},
+        {"path": "/snapshot/details/client_window/quietStartupState", "equals": "released"},
+        {"path": "/snapshot/details/client_window/quietStartupActive", "equals": false},
+        {"path": "/snapshot/details/audio/status", "equals": "muted"}
       ]
     },
     {
       "method": "close",
-      "params": {
-        "timeoutMs": 15000
-      },
-      "assert": [
-        {
-          "path": "/status",
-          "equals": "observed"
-        }
-      ]
+      "params": {"timeoutMs": 15000},
+      "assert": [{"path": "/status", "equals": "observed"}]
     }
   ]
 }

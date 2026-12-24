@@ -1,10 +1,10 @@
 {
   "steps": [
-    {"method":"act","params":{"action":{"kind":"select_character","name":"Driver QA"}}},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"]},
     {"method":"panel.read","params":{"panel":"inventory","slots":["0"],"fields":["itemId","count"]},"capture":{"fixtureStackBaseline":"/cursor"},"assert":[{"path":"/slots/0/count","equals":3}]},
-    {"method":"extension","params":{"name":"mock.set_stack_count","args":{"slot":"0","count":2}},"assert":[{"path":"/changed","equals":true}]},
+    {"method":"biz","params":["act","fixture.set_stack_count",{"slot":"0","count":2},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":true}]},
     {"method":"wait","params":{"kinds":["inventory.slot_changed"],"cursor":{"$ref":"fixtureStackBaseline"},"data":{"slot":"0","before":{"itemId":100003,"count":3},"after":{"itemId":100003,"count":2}},"timeoutMs":3000},"capture":{"fixtureStackChanged":"/event/eventSeq"},"assert":[{"path":"/event/data/changed","equals":["count"]}]},
-    {"method":"extension","params":{"name":"mock.set_stack_count","args":{"slot":"0","count":2}},"assert":[{"path":"/changed","equals":false}]},
+    {"method":"biz","params":["act","fixture.set_stack_count",{"slot":"0","count":2},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/receipt/detail/changed","equals":false}]},
     {"method":"events","params":{"kinds":["inventory.slot_changed"],"cursor":{"$ref":"fixtureStackChanged"}},"assert":[{"path":"/events","equals":[]}]},
     {"method":"panel.read","params":{"panel":"inventory","slots":["0"],"fields":["itemId","count"]},"assert":[{"path":"/slots/0/itemId","equals":100003},{"path":"/slots/0/count","equals":2}]}
   ]

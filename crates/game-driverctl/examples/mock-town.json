@@ -1,15 +1,16 @@
 {
   "steps": [
-    {"method":"snapshot","assert":[{"path":"/scene","equals":"character_select"}]},
-    {"method":"action","params":{"action":{"kind":"select_character","name":"Driver QA"}},"assert":[{"path":"/status","equals":"observed"}]},
-    {"method":"wait","params":{"kind":"scene.changed","timeoutMs":3000},"assert":[{"path":"/event/data/scene","equals":"town"}]},
-    {"method":"action","params":{"action":{"kind":"key","key":"inventory"}}},
-    {"method":"find","params":{"name":"消耗品"},"capture":{"tab":"/0/id"}},
-    {"method":"action","params":{"action":{"kind":"click","node":{"$ref":"tab"}}}},
+    {"method":"state","capture":{"townStart":"/cursor"},"assert":[{"path":"/snapshot/scene","equals":"character_select"}]},
+    {"method":"biz","params":["act","fixture.select_character",{"name":"Driver QA"},"--contract-version","1.0","--contracts","../../driver-mock/contracts"],"assert":[{"path":"/phase","equals":"observed"}]},
+    {"method":"wait","params":{"kinds":["scene.changed"],"cursor":{"$ref":"townStart"},"timeoutMs":3000},"assert":[{"path":"/event/data/scene","equals":"town"}]},
+    {"method":"biz","params":["act","input.tap_key",{"key":"inventory"},"--contract-version","1.0"]},
+    {"method":"biz","params":["query","ui.panel_state",{"panel":"inventory"},"--contract-version","1.0"],"capture":{"inventoryRoot":"/value/windowRef"},"assert":[{"path":"/value/open","equals":true}]},
+    {"method":"ui.tree","params":{"parent":{"$ref":"inventoryRoot"}},"select":{"path":"/selected","equals":false},"capture":{"tab":"/id"},"assert":[{"path":"/role","equals":"tab"},{"path":"/enabled","equals":true}]},
+    {"method":"biz","params":["act","ui.click",{"node":{"$ref":"tab"}},"--contract-version","1.0"]},
     {"method":"find","params":{"id":{"$ref":"tab"}},"assert":[{"path":"/0/selected","equals":true}]},
-    {"method":"action","params":{"action":{"kind":"move","direction":"right","durationMs":100}}},
-    {"method":"snapshot","assert":[{"path":"/position/x","equals":10.0}]},
-    {"method":"action","params":{"action":{"kind":"cast","slot":1}}},
-    {"method":"wait","params":{"kind":"skill.started","timeoutMs":3000},"assert":[{"path":"/event/data/slot","equals":1}]}
+    {"method":"biz","params":["act","input.move",{"direction":"right","durationMs":100},"--contract-version","1.0"]},
+    {"method":"state","capture":{"beforeCast":"/cursor"},"assert":[{"path":"/snapshot/position/x","equals":10.0}]},
+    {"method":"biz","params":["act","combat.cast_slot",{"slot":1},"--contract-version","1.0"]},
+    {"method":"wait","params":{"kinds":["skill.started"],"cursor":{"$ref":"beforeCast"},"timeoutMs":3000},"assert":[{"path":"/event/data/slot","equals":1}]}
   ]
 }

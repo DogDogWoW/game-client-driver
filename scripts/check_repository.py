@@ -7,6 +7,8 @@ import tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
+from check_driver_interface_reference import CATALOGS, unique_object
+
 ROOT = Path(__file__).resolve().parents[1]
 BANNED = set(".exe .dll .pdb .zip .7z .log .jsonl .dmp .pvf .npk .pem .pfx .key .p12 .sqlite .sqlite3 .db .bak .pcap .bin .pyc .whl .tar .gz".split())
 SECRET = re.compile(r"(?i)-----BEGIN (?:[A-Z0-9 ]+)?PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{20,}|://[^\s/:]+:[^@\s/]+@")
@@ -56,7 +58,7 @@ def examine(name, text):
     if name.endswith((".json", ".toml", ".lock")) and not name.endswith("requirements.lock"):
         try:
             if name.endswith(".json"):
-                doc = json.loads(text)
+                doc = json.loads(text, object_pairs_hook=unique_object)
                 if name == DOC_INDEX:
                     documents = doc.get("documents") if isinstance(doc, dict) else None
                     if not isinstance(documents, dict) or not documents or type(doc.get("revision")) is not int or doc["revision"] < 1:
@@ -66,6 +68,11 @@ def examine(name, text):
                             if not (isinstance(target, str) and target.startswith("docs/") and target.endswith(".md")
                                     and (ROOT / target).resolve().is_relative_to(ROOT / "docs") and (ROOT / target).is_file()):
                                 fail(name, "无效的接口路径 " + key)
+                    if not isinstance(doc, dict) or doc.get("catalogs") != CATALOGS:
+                        fail(name, "缺少有效的业务契约路径映射")
+                    for target in CATALOGS.values():
+                        if not (ROOT / target).is_file():
+                            fail(name, "缺少业务契约 " + target)
                 if "/examples/" in name and isinstance(doc, dict):
                     for step in doc.get("steps", []):
                         if isinstance(step, dict) and "include" in step and not (ROOT / path.parent / step["include"]).is_file():
@@ -94,8 +101,10 @@ def sources():
     import subprocess
     if (ROOT / ".git").exists():
         # Also inspect tracked files that now match ignore rules.
-        data = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
-        yield from (ROOT / p for p in data.decode().split("\0") if p)
+        git = ["git", "-C", str(ROOT), "ls-files", "-z"]
+        data = subprocess.check_output([*git, "--cached", "--others", "--exclude-standard"])
+        deleted = set(subprocess.check_output([*git, "--deleted"]).decode().split("\0"))
+        yield from (ROOT / p for p in dict.fromkeys(data.decode().split("\0")) if p and p not in deleted)
         return
     for base, folders, files in os.walk(ROOT):
         folders[:] = [n for n in folders if n not in SKIP]
@@ -107,23 +116,67 @@ def sources():
 
 def architecture():
     crates = {p.parent.name: tomllib.loads(p.read_text(encoding="utf-8")) for p in (ROOT/"crates").glob("*/Cargo.toml")}
-    allowed = {"automation-core": set(), "driver-api": {"automation-core"}, "automation-runtime": {"driver-api"},
-               "driver-dnf": {"driver-api"}, "game-driverctl": {"quiet-launch", "automation-core", "driver-api"}}
+    allowed = {
+        "automation-core": set(),
+        "driver-api": {"automation-core"},
+        "automation-runtime": {"driver-api"},
+        "driver-contract": set(),
+        "driver-dnf-core": {"driver-api", "driver-contract"},
+        "game-driverctl": {"quiet-launch", "automation-core", "driver-api", "driver-contract"},
+        "client-log-watch": {"driver-api"},
+        "dnf-actor-sample": set(),
+        "dnf-input": set(),
+        "dnf-native": {"driver-api", "client-log-watch"},
+        "dnf-skill": {"driver-api", "driver-dnf-core"},
+        "dnf-views": set(),
+        "quiet-launch": set(),
+        "quiet-audio": set(),
+        "driver-mock": {"driver-api", "driver-dnf-core", "automation-runtime", "dnf-native"},
+        "driver-signal-garden": {"driver-api", "automation-runtime"},
+        "driver-s5a3": {"driver-api", "driver-dnf-core", "automation-runtime", "dnf-views",
+                        "quiet-launch", "quiet-audio"},
+        "driver-s9a5": {"driver-api", "driver-dnf-core", "automation-runtime", "dnf-views",
+                        "dnf-actor-sample", "dnf-input", "dnf-native", "dnf-skill",
+                        "quiet-launch", "quiet-audio"},
+    }
+    if crates.keys() != allowed.keys():
+        fail("crates", "组件清单不符 " + ", ".join(sorted(crates.keys() ^ allowed.keys())))
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    if (ROOT / "crates/driver-dnf").exists() or any(path.endswith("/driver-dnf") for path in workspace["members"]) or any(
+        package["name"] == "driver-dnf" for package in lock
+    ):
+        fail("crates", "旧领域聚合包仍在工作区或锁文件中")
+    platform_deps = {
+        "driver-s5a3": ('cfg(all(windows, target_arch = "x86"))',
+                        {"automation-runtime", "quiet-audio", "quiet-launch"}),
+        "driver-s9a5": ('cfg(all(windows, target_arch = "x86_64"))', allowed["driver-s9a5"]),
+        "dnf-native": ("cfg(windows)", {"client-log-watch"}),
+    }
     for name, cfg in crates.items():
-        sections = [cfg] + list(cfg.get("target", {}).values())
-        deps = {str(v.get("package", dep)) if isinstance(v, dict) else dep for block in sections
-                for table in ["dependencies", "build-dependencies"] for dep, v in block.get(table, {}).items()}
-        if name in allowed and (deps & crates.keys()) - allowed[name]:
-            fail(name, "公共层依赖方向错误")
-        if name.startswith("driver-") and any(re.match(r"driver-s[0-9]", dep) for dep in deps):
-            fail(name, "适配器之间不得依赖")
-        if name in allowed:
+        sections = {None: cfg, **cfg.get("target", {})}
+        deps = set()
+        for target, block in sections.items():
+            for table in ("dependencies", "build-dependencies", "dev-dependencies"):
+                for dep, spec in block.get(table, {}).items():
+                    if isinstance(spec, dict) and spec.get("workspace"):
+                        spec = workspace["dependencies"][dep]
+                    if isinstance(spec, dict):
+                        dep = spec.get("package") or Path(spec.get("path", dep)).name
+                    deps.add(dep)
+                    if name in platform_deps:
+                        expected_target, expected_deps = platform_deps[name]
+                        if dep in expected_deps and (target != expected_target or table != "dependencies"):
+                            fail(name, f"{dep} 必须使用 {expected_target} 运行依赖")
+        if name in allowed and (deps & (crates.keys() | {"driver-dnf"})) != allowed[name]:
+            fail(name, "仓内依赖不符 " + ", ".join(sorted(((deps & crates.keys()) ^ allowed[name]) | (deps & {"driver-dnf"}))))
+        if name not in {"driver-s9a5", "driver-s5a3", "driver-mock", "driver-signal-garden"}:
             for p in (ROOT/"crates"/name/"src").rglob("*.rs"):
-                if re.search(r"(?i)\bs\d+a\d+[a-z]?\b|driver_s\d+a\d+", p.read_text(encoding="utf-8")):
-                    fail(p.name, "公共层含具体版本")
-    if not (allowed.keys() | {"driver-mock", "driver-s9a5", "driver-signal-garden"}) <= crates.keys():
-        fail("crates", "缺少基础组件")
-
+                # Cargo omits these standalone test functions from production builds.
+                production = re.sub(r"^#\[test\]\s*fn\s.*?^\}", "", p.read_text(encoding="utf-8"), flags=re.M | re.S)
+                if re.search(r"(?i)\bs\d+a\d+[a-z]?\b|driver_s\d+a\d+|\b(?:driver_dnf|DnfAdapter|DnfDriver)\b",
+                             production):
+                    fail(p.relative_to(ROOT).as_posix(), "公共层含具体版本或旧领域聚合包")
 
 
 def main():

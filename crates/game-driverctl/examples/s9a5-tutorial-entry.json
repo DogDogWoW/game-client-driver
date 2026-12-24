@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "characterName": "示例冒险家",
+    "characterName": "REPLACE_WITH_TEST_CHARACTER",
     "dungeonId": 0
   },
   "steps": [
@@ -12,9 +12,9 @@
       ]
     },
     {
-      "method": "act",
-      "params": {"action": {"kind": "select_character", "name": {"$ref": "characterName"}}},
-      "assert": [{"path": "/status", "equals": "dispatched"}]
+      "method": "biz",
+      "params": ["act", "character.select", {"name": {"$ref": "characterName"}}, "--contract-version", "1.2"],
+      "assert": [{"path": "/phase", "equals": "dispatched"}]
     },
     {
       "method": "wait.state",

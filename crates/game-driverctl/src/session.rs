@@ -1,3 +1,8 @@
+mod business;
+pub use business::{can_stop, not_executed, Business};
+#[cfg(test)]
+mod tests;
+
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
@@ -33,9 +38,16 @@ pub fn driver_endpoint(instance: &str) -> String {
     format!("{PREFIX}game-driver-{instance}")
 }
 
-fn service_endpoint(endpoint: &str) -> String {
+fn service_endpoint(endpoint: &str, owner: Option<&str>) -> String {
     let mut hasher = DefaultHasher::new();
     endpoint.to_ascii_lowercase().hash(&mut hasher);
+    if let Some(owner) = owner {
+        owner.hash(&mut hasher);
+        return format!(
+            "{PREFIX}game-driverctl-session-biz4-{:016x}",
+            hasher.finish()
+        );
+    }
     format!("{PREFIX}game-driverctl-session-v7-{:016x}", hasher.finish())
 }
 
@@ -224,6 +236,11 @@ pub async fn invoke_with_instance(
     params: Value,
     expected_instance: Option<&str>,
 ) -> Result<(Result<Value, Failure>, u64, Option<String>), Failure> {
+    // Do not let a caller feed a new contract envelope to a pre-upgrade
+    // service that can retransmit an act. Legacy action kinds are unchanged.
+    if matches!(method, "act" | "action") && is_contract_action(&params) {
+        return Err(crate::invalid("use biz act for a DNF contract action"));
+    }
     let pipe = connect_service(endpoint).await?;
     let mut duration = limit(method, &params) * 2 + Duration::from_secs(12);
     if matches!(method, "act" | "action") {
@@ -240,13 +257,25 @@ pub async fn invoke_with_instance(
 }
 
 async fn connect_service(endpoint: &str) -> Result<NamedPipeClient, Failure> {
-    let service = service_endpoint(endpoint);
+    connect_for(endpoint, None).await
+}
+
+async fn connect_for(endpoint: &str, owner: Option<&str>) -> Result<NamedPipeClient, Failure> {
+    let service = service_endpoint(endpoint, owner);
     let pipe = match ClientOptions::new().open(&service) {
         Ok(pipe) => pipe,
         Err(error) => {
             if error.kind() == io::ErrorKind::NotFound {
                 Command::new(std::env::current_exe()?)
-                    .args(["__serve", endpoint])
+                    .args([
+                        if owner.is_some() {
+                            "__serve_biz"
+                        } else {
+                            "__serve"
+                        },
+                        endpoint,
+                    ])
+                    .args(owner)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -263,6 +292,9 @@ async fn connect_service(endpoint: &str) -> Result<NamedPipeClient, Failure> {
 
 #[derive(Default)]
 struct Session {
+    business: bool,
+    info: Option<Value>,
+    actions: HashMap<String, business::Record>,
     wire: Option<DriverWire>,
     identity: Option<Value>,
     cursor: u64,
@@ -316,7 +348,7 @@ impl Session {
             ),
             None => (
                 "session.open",
-                json!({"apiVersions":[automation_core::AGENT_API_VERSION]}),
+                json!({"apiVersions":[{"major":1,"minor":2}]}),
             ),
         };
         let identity = result(
@@ -337,7 +369,14 @@ impl Session {
             handshake_cursor
         };
         let mut driver = DriverWire::new(wire)?;
-        if identity["apiVersion"]["minor"].as_u64().unwrap_or(0) >= 2
+        if self.business {
+            let info =
+                business::verify(endpoint, &identity, self.identity.as_ref(), &mut driver).await?;
+            if self.identity.is_some() && self.info.as_ref() != Some(&info) {
+                return Err(Failure::Remote(json!({"code":"DISCOVERY_MISMATCH"})));
+            }
+            self.info = Some(info);
+        } else if identity["apiVersion"]["minor"].as_u64().unwrap_or(0) >= 2
             && !identity["capabilities"]
                 .as_array()
                 .is_some_and(|capabilities| {
@@ -384,19 +423,33 @@ impl Session {
             self.disconnected();
         }
         if self.wire.is_none() {
+            if self.business && expected_session.is_some() && self.identity.is_none() {
+                return Err(Failure::Remote(json!({"code":"SESSION_EXPIRED"})));
+            }
             let mut attached = self.attach(endpoint, false).await;
             if matches!(&attached, Err(Failure::Remote(error)) if error["code"] == "CURSOR_EXPIRED")
             {
                 attached = self.attach(endpoint, true).await;
             }
             if let Err(error) = attached {
+                if self.business
+                    && matches!(&error,Failure::Remote(e) if matches!(e["code"].as_str(),
+                    Some("SESSION_EXPIRED"|"INSTANCE_CHANGED"|"INVALID_RESUME_TOKEN")))
+                {
+                    self.actions.clear();
+                }
+                let fresh_target = expected_instance.is_none()
+                    || (self.business
+                        && self.identity.is_some()
+                        && self.instance() != expected_instance);
                 if expected_session.is_some()
                     || !matches!(&error, Failure::Remote(error) if error["code"] == "SESSION_EXPIRED"
-                        || (error["code"] == "INSTANCE_CHANGED" && expected_instance.is_none()))
+                        || (error["code"] == "INSTANCE_CHANGED" && fresh_target))
                 {
                     return Err(error);
                 }
                 self.identity = None;
+                self.actions.clear();
                 self.attach(endpoint, false).await?;
                 self.last_state = None;
                 self.recent_events.clear();
@@ -535,6 +588,7 @@ impl Session {
         endpoint: &str,
         params: Value,
         expected_instance: Option<&str>,
+        expected_session: Option<&str>,
     ) -> Result<Value, Failure> {
         let timeout_ms = match params.get("timeoutMs") {
             None if params.is_object() => 30_000,
@@ -547,7 +601,7 @@ impl Session {
                 ))
             }
         };
-        self.ensure_connection(endpoint, expected_instance, None)
+        self.ensure_connection(endpoint, expected_instance, expected_session)
             .await?;
         let wire = self.wire.as_mut().unwrap();
         let pid = wire.pid;
@@ -575,10 +629,18 @@ impl Session {
             .duration_since(UNIX_EPOCH)
             .map_err(|error| Failure::Transport(error.to_string()))?;
         let action_id = format!("{}:{}", stamp.as_millis(), Uuid::new_v4());
-        let action = request(
-            "act",
-            json!({"actionId":action_id,"action":{"kind":"close"}}),
-        );
+        let body = close_request(
+            self.identity
+                .as_ref()
+                .ok_or_else(|| Failure::Remote(json!({"code":"DISCOVERY_MISMATCH"})))?,
+            pid,
+        )?;
+        let negotiated = body.get("contractVersion").is_some();
+        if negotiated && !self.business {
+            // The ordinary command channel has no cached business discovery.
+            business::verify(endpoint, self.identity.as_ref().unwrap(), None, wire).await?;
+        }
+        let action = request("act", json!({"actionId":action_id,"action":body}));
         if unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } != WAIT_TIMEOUT {
             return Err(Failure::Remote(
                 json!({"code":"INSTANCE_CHANGED","message":"target process ended before close"}),
@@ -600,7 +662,10 @@ impl Session {
             Ok(pending) => pending,
             Err(error) => {
                 self.disconnected();
-                return Err(error.into());
+                return Err(Failure::Remote(
+                    json!({"code":"OUTCOME_UNKNOWN","actionId":action_id,
+                    "pid":pid,"cause":error.to_string()}),
+                ));
             }
         };
         let mut close_status = "outcome_unknown";
@@ -612,13 +677,24 @@ impl Session {
         let observed = exchanged.is_none();
         if let Some(Ok((response, bytes))) = exchanged {
             self.response_bytes = bytes;
-            let outcome = result(response)?;
+            let outcome = result(response).map_err(|error| {
+                let mut receipt = error.json();
+                receipt["actionId"] = json!(action_id);
+                Failure::Remote(receipt)
+            })?;
             if outcome["status"] == "rejected" {
                 return Err(Failure::Remote(
                     json!({"code":"CLOSE_REJECTED","actionId":action_id,"outcome":outcome}),
                 ));
             }
-            close_status = "dispatched";
+            if !negotiated
+                || (outcome["actionId"] == action_id
+                    && matches!(outcome["status"].as_str(), Some("dispatched" | "observed"))
+                    && outcome["detail"]["partial"] != true
+                    && outcome["detail"]["code"] != "OUTCOME_UNKNOWN")
+            {
+                close_status = "dispatched";
+            }
         } else {
             self.disconnected();
         }
@@ -632,12 +708,55 @@ impl Session {
                 }
             }
         }
-        Ok(json!({"pid":pid,"status":"observed","actionId":action_id}))
+        Ok(json!({"pid":pid,"status":"observed","actionId":action_id,"requestStatus":close_status}))
     }
 }
 
-pub async fn serve(endpoint: &str) -> io::Result<()> {
-    let path = service_endpoint(endpoint);
+// Pick a single advertised route before sending on the authenticated pipe.
+// Never retry a close through a different entry after an uncertain dispatch.
+fn close_request(identity: &Value, pid: u32) -> Result<Value, Failure> {
+    let declared = |kind: &str| {
+        identity["actionCapabilities"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().filter(|item| item["kind"] == kind).count() == 1)
+    };
+    let mismatch =
+        || Failure::Remote(json!({"code":"DISCOVERY_MISMATCH","message":"No usable close action"}));
+    match identity.get("closeAction") {
+        Some(route) => {
+            let kind = route["kind"]
+                .as_str()
+                .filter(|kind| {
+                    !kind.is_empty()
+                        && declared(kind)
+                        && !matches!(*kind, "close" | "stop_action")
+                        && identity["apiVersion"] == json!({"major":1,"minor":2})
+                        && identity["capabilities"]
+                            .as_array()
+                            .is_some_and(|caps| caps.contains(&json!(format!("act.{kind}"))))
+                })
+                .ok_or_else(mismatch)?;
+            let version = route["contractVersion"]
+                .as_str()
+                .filter(|v| {
+                    v.split_once('.').is_some_and(|(major, minor)| {
+                        [major, minor]
+                            .iter()
+                            .all(|part| part.parse::<u32>().is_ok_and(|n| n.to_string() == *part))
+                    })
+                })
+                .ok_or_else(mismatch)?;
+            Ok(json!({"kind":kind,"contractVersion":version,"args":{"pid":pid,"confirm":true}}))
+        }
+        None if declared("close") || identity.get("actionCapabilities").is_none() => {
+            Ok(json!({"kind":"close"}))
+        }
+        None => Err(mismatch()),
+    }
+}
+
+pub async fn serve(endpoint: &str, owner: Option<&str>) -> io::Result<()> {
+    let path = service_endpoint(endpoint, owner);
     let server = match ServerOptions::new()
         .first_pipe_instance(true)
         .reject_remote_clients(true)
@@ -647,21 +766,29 @@ pub async fn serve(endpoint: &str) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(()),
         Err(error) => return Err(error),
     };
-    let shared = Rc::new(Mutex::new(Session::default()));
+    let business = owner.is_some();
+    let shared = Rc::new(Mutex::new(Session {
+        business,
+        ..Session::default()
+    }));
     let mut server = server;
     let mut clients = tokio::task::JoinSet::new();
+    // The maintenance future never completes and never resets service idle time.
+    let maintenance = business::maintain(&shared, endpoint);
+    tokio::pin!(maintenance);
     loop {
         tokio::select! {
+            _=&mut maintenance, if business=>unreachable!(),
             connected = server.connect() => {
                 connected?;
                 let next = ServerOptions::new().reject_remote_clients(true).create(&path)?;
                 let connected = std::mem::replace(&mut server, next);
                 let shared = shared.clone();
                 let endpoint = endpoint.to_owned();
-                clients.spawn_local(async move { serve_client(connected, &endpoint, &shared).await });
+                clients.spawn_local(async move { serve_client(connected, &endpoint, &shared, business).await });
             }
             _ = clients.join_next(), if !clients.is_empty() => {}
-            _ = sleep(Duration::from_secs(600)), if clients.is_empty() => return Ok(()),
+            _ = business::idle(&shared, business, Duration::from_secs(600)), if clients.is_empty() => return Ok(()),
         }
     }
 }
@@ -670,19 +797,27 @@ async fn serve_client(
     server: tokio::net::windows::named_pipe::NamedPipeServer,
     endpoint: &str,
     shared: &Mutex<Session>,
+    business: bool,
 ) {
     let mut wire = Wire::new(server);
-    let Ok(Ok(req)) = timeout(Duration::from_secs(3), wire.read()).await else {
+    let Ok(Ok(mut req)) = timeout(Duration::from_secs(3), wire.read()).await else {
         return;
     };
     let method = req["method"].as_str().unwrap_or_default();
     let params = req["params"].clone();
     let expected_instance = req["expectedInstance"].as_str();
-    if method == "__watch" {
+    if method == "__watch"
+        && (!business || (expected_instance.is_some() && req["expectedSession"].is_string()))
+    {
+        if !business {
+            req.as_object_mut().unwrap().remove("expectedSession");
+        }
         serve_watch(wire, endpoint, shared, req).await;
         return;
     }
-    let (response, bytes, instance) = if matches!(method, "act" | "action") {
+    let (response, bytes, instance) = if business {
+        (business::forward(shared, endpoint, &req).await, 0, None)
+    } else if matches!(method, "act" | "action") {
         parallel_act(shared, endpoint, method, params, expected_instance).await
     } else if matches!(
         method,
@@ -707,7 +842,11 @@ async fn serve_client(
         let response = match method {
             "__metrics" => Ok(session.metrics()),
             "__diagnostics" => Ok(session.diagnostics(endpoint, expected_instance).await),
-            "close" => session.close(endpoint, params, expected_instance).await,
+            "close" => {
+                session
+                    .close(endpoint, params, expected_instance, None)
+                    .await
+            }
             _ => {
                 session
                     .invoke(endpoint, method, params, expected_instance)
@@ -737,6 +876,13 @@ async fn serve_client(
     }
 }
 
+fn is_contract_action(params: &Value) -> bool {
+    params["action"]["kind"]
+        .as_str()
+        .is_some_and(|kind| kind.starts_with("dnf."))
+        && params["action"].get("contractVersion").is_some()
+}
+
 async fn parallel_act(
     shared: &Mutex<Session>,
     endpoint: &str,
@@ -744,6 +890,13 @@ async fn parallel_act(
     mut params: Value,
     expected_instance: Option<&str>,
 ) -> (Result<Value, Failure>, usize, Option<String>) {
+    if is_contract_action(&params) {
+        return (
+            Err(crate::invalid("use biz act for a DNF contract action")),
+            0,
+            None,
+        );
+    }
     if !params.is_object() {
         return (
             Err(Failure::Remote(
@@ -1039,6 +1192,7 @@ struct DriverState {
     recent_events: VecDeque<Value>,
     requests: HashMap<String, oneshot::Sender<Response>>,
     watchers: HashMap<String, mpsc::Sender<Value>>,
+    subscribing: HashMap<String, (String, mpsc::Sender<Value>)>,
     disconnected: bool,
     invalid_response: bool,
     push_bytes: u64,
@@ -1106,6 +1260,13 @@ impl DriverWire {
                         state.recent_events.push_back(value);
                     }
                 } else if let Some(request_id) = value["requestId"].as_str() {
+                    // Old frames for a full queue can still be in flight. Activate
+                    // this generation exactly at the ACK, before reading replay.
+                    if let Some((id, sender)) = state.subscribing.remove(request_id) {
+                        if value["ok"] == true {
+                            state.watchers.insert(id, sender);
+                        }
+                    }
                     if let Some(waiter) = state.requests.remove(request_id) {
                         let _ = waiter.send((value, bytes));
                     }
@@ -1186,16 +1347,90 @@ fn disconnected_error(state: &DriverState) -> io::Error {
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.state.borrow_mut().requests.remove(&self.id);
+        let mut state = self.state.borrow_mut();
+        state.requests.remove(&self.id);
+        state.subscribing.remove(&self.id);
     }
+}
+
+pub(crate) fn event_capability<'a>(info: &'a Value, kind: &str) -> Option<&'a Value> {
+    let mut matches = info["eventCapabilities"]
+        .as_array()?
+        .iter()
+        .filter(|cap| cap["kind"] == kind);
+    let cap = matches.next()?;
+    matches.next().is_none().then_some(cap)
+}
+
+pub(crate) fn sample_source<'a>(info: &'a Value, kind: &str) -> Option<&'a Value> {
+    event_capability(info, kind).filter(|c| c["delivery"] == "sample")
+}
+
+pub(crate) fn source_interval_range(info: &Value, kind: &str) -> Option<(u64, u64)> {
+    let range = &sample_source(info, kind)?["sourceIntervalMs"];
+    let min = range["minimum"].as_u64()?.max(1);
+    let max = range["maximum"].as_u64()?.min(60_000);
+    (min <= max).then_some((min, max))
+}
+
+fn sampling_boundary(
+    sample: bool,
+    requested: Option<u64>,
+    replay: bool,
+    previous: Option<u64>,
+    ack: &Value,
+) -> Result<Option<u64>, Failure> {
+    let mismatch = || {
+        Failure::Remote(
+            json!({"code":"SUBSCRIPTION_MISMATCH","message":"Invalid sampling acknowledgement"}),
+        )
+    };
+    if ack.get("sourceIntervalMs") != requested.map(Value::from).as_ref() {
+        return Err(mismatch());
+    }
+    if !sample {
+        if requested.is_some()
+            || ack.get("samplingReady").is_some()
+            || ack.get("samplingAfter").is_some()
+        {
+            return Err(mismatch());
+        }
+        return Ok(None);
+    }
+    let cursor = ack["cursor"].as_u64().ok_or_else(mismatch)?;
+    let after = ack["samplingAfter"].as_u64().ok_or_else(mismatch)?;
+    if ack["samplingReady"] != false
+        || after < cursor
+        || (!replay && after != cursor)
+        || previous.is_some_and(|v| v > after)
+    {
+        return Err(mismatch());
+    }
+    Ok(Some(after))
 }
 
 struct WatchBinding {
     state: Rc<RefCell<DriverState>>,
     events: mpsc::Receiver<Value>,
     cursor: u64,
+    sampling_after: Option<u64>,
+    source_interval_ms: Option<u64>,
     instance: String,
     session: String,
+}
+
+impl WatchBinding {
+    fn ack(&self, id: &str) -> Value {
+        let mut ack = json!({"instanceId":self.instance,"cursor":self.cursor,"subscriptionId":id});
+        if let Some(seq) = self.sampling_after {
+            ack["samplingReady"] = json!(false);
+            ack["samplingAfter"] = json!(seq);
+        }
+        if let Some(ms) = self.source_interval_ms {
+            ack["sourceIntervalMs"] = json!(ms);
+        }
+        ack
+    }
 }
 
 async fn subscribe_watch(
@@ -1211,11 +1446,42 @@ async fn subscribe_watch(
             json!({"code":"INVALID_PARAMS","message":"watch requires object params"}),
         ));
     }
-    let (pending, state, events, instance, session_id) = {
+    let requested_cursor = params.get("cursor").cloned();
+    let requested_kinds = params["kinds"].clone();
+    let requested_data = params.get("data").cloned();
+    let source_interval_ms = params["sourceIntervalMs"].as_u64();
+    let (pending, state, events, instance, session_id, business, sample) = {
         let mut session = shared.lock().await;
         session
             .ensure_connection(endpoint, expected_instance, expected_session)
             .await?;
+        let business = session.business;
+        if business
+            && params["kinds"]
+                .as_array()
+                .is_none_or(|kinds| kinds.len() != 1 || !kinds[0].is_string())
+        {
+            return Err(crate::invalid("biz watch requires a single event kind"));
+        }
+        let kind = params["kinds"][0].as_str().unwrap_or_default();
+        let sample = business
+            && session
+                .info
+                .as_ref()
+                .and_then(|i| sample_source(i, kind))
+                .is_some();
+        if business
+            && params.get("sourceIntervalMs").is_some()
+            && !session
+                .info
+                .as_ref()
+                .and_then(|i| source_interval_range(i, kind))
+                .is_some_and(|(lo, hi)| {
+                    source_interval_ms.is_some_and(|ms| (lo..=hi).contains(&ms))
+                })
+        {
+            return Err(crate::invalid("unsupported source interval"));
+        }
         let identity = session.identity.as_ref().unwrap();
         let minor = identity["apiVersion"]["minor"].as_u64().unwrap_or(0);
         if minor < 2 {
@@ -1242,16 +1508,51 @@ async fn subscribe_watch(
         let state = driver.state.clone();
         let (sender, events) = mpsc::channel(128);
         params["subscriptionId"] = json!(id);
-        state.borrow_mut().watchers.insert(id.to_owned(), sender);
-        let pending = driver.send(&request("events.subscribe", params)).await;
-        (pending, state, events, instance, session_id)
+        let req = request("events.subscribe", params);
+        if business {
+            state.borrow_mut().subscribing.insert(
+                req["requestId"].as_str().unwrap().to_owned(),
+                (id.to_owned(), sender),
+            );
+        } else {
+            state.borrow_mut().watchers.insert(id.to_owned(), sender);
+        }
+        let pending = driver.send(&req).await;
+        (
+            pending, state, events, instance, session_id, business, sample,
+        )
     };
     let response = match pending {
         Ok(pending) => pending.receive(Duration::from_secs(5)).await,
         Err(error) => Err(error),
     };
+    let subscribed = response
+        .as_ref()
+        .is_ok_and(|(reply, _)| reply["ok"] == true);
+    let mut sampling_after = None;
     let cursor = match response {
         Ok((response, _)) => result(response).and_then(|value| {
+            if business {
+                sampling_after = sampling_boundary(
+                    sample,
+                    source_interval_ms,
+                    requested_cursor.is_some(),
+                    None,
+                    &value,
+                )?;
+            }
+            if business
+                && (value["subscriptionId"] != id
+                    || value
+                        .get("kinds")
+                        .is_some_and(|kinds| *kinds != requested_kinds)
+                    || value
+                        .get("data")
+                        .is_some_and(|data| Some(data) != requested_data.as_ref())
+                    || requested_cursor.is_some_and(|cursor| cursor != value["cursor"]))
+            {
+                return Err(Failure::Remote(json!({"code":"SUBSCRIPTION_MISMATCH"})));
+            }
             value["cursor"].as_u64().ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -1277,26 +1578,58 @@ async fn subscribe_watch(
             state,
             events,
             cursor,
+            sampling_after,
+            source_interval_ms,
             instance,
             session: session_id,
         }),
         Err(error) => {
-            state.borrow_mut().watchers.remove(id);
+            if business && subscribed {
+                remove_watch(shared, id, &state).await;
+            } else {
+                state.borrow_mut().watchers.remove(id);
+            }
             Err(error)
         }
     }
 }
 async fn unsubscribe_watch(shared: &Mutex<Session>, id: &str, binding: &WatchBinding) {
-    binding.state.borrow_mut().watchers.remove(id);
+    remove_watch(shared, id, &binding.state).await;
+}
+
+async fn remove_watch(shared: &Mutex<Session>, id: &str, state: &Rc<RefCell<DriverState>>) {
+    state.borrow_mut().watchers.remove(id);
     let mut session = shared.lock().await;
-    if let Some(driver) = session
+    let business = session.business;
+    let Some(driver) = session
         .wire
         .as_mut()
-        .filter(|driver| Rc::ptr_eq(&driver.state, &binding.state))
-    {
-        let _ = driver
-            .send(&request("events.unsubscribe", json!({"subscriptionId":id})))
-            .await;
+        .filter(|driver| Rc::ptr_eq(&driver.state, state))
+    else {
+        return;
+    };
+    let pending = driver
+        .send(&request("events.unsubscribe", json!({"subscriptionId":id})))
+        .await;
+    if !business {
+        return;
+    }
+    drop(session);
+    let ack = match pending {
+        Ok(sent) => sent.receive(Duration::from_secs(3)).await,
+        Err(error) => Err(error),
+    };
+    if !ack.is_ok_and(|(reply, _)| reply["ok"] == true && reply["result"]["subscriptionId"] == id) {
+        // An unconfirmed unsubscribe leaves an ambiguous filter upstream.
+        // Discard only that wire. Other observers resume at their own cursors.
+        let mut session = shared.lock().await;
+        if session
+            .wire
+            .as_ref()
+            .is_some_and(|driver| Rc::ptr_eq(&driver.state, state))
+        {
+            session.disconnected();
+        }
     }
 }
 
@@ -1365,7 +1698,7 @@ async fn serve_watch(
         &id,
         params.clone(),
         req["expectedInstance"].as_str(),
-        None,
+        req["expectedSession"].as_str(),
     )
     .await
     {
@@ -1380,7 +1713,10 @@ async fn serve_watch(
             return;
         }
     };
-    let ack = json!({"requestId":req["requestId"],"ok":true,"result":{"cursor":binding.cursor,"instanceId":binding.instance}});
+    let mut ack = json!({"requestId":req["requestId"],"ok":true,"result":{"cursor":binding.cursor,"instanceId":binding.instance}});
+    if req["expectedSession"].is_string() {
+        ack["result"] = binding.ack(&id);
+    }
     if write_watch(&mut writer, &ack).await.is_err() {
         unsubscribe_watch(shared, &id, &binding).await;
         return;
@@ -1391,8 +1727,10 @@ async fn serve_watch(
             event = binding.events.recv() => event,
         };
         if let Some(mut event) = event {
-            if let Some(object) = event.as_object_mut() {
-                object.remove("subscriptionId");
+            if !req["expectedSession"].is_string() {
+                if let Some(object) = event.as_object_mut() {
+                    object.remove("subscriptionId");
+                }
             }
             let gap = event["kind"] == "events.gap";
             let Some(sequence) = event["eventSeq"].as_u64() else {
@@ -1424,7 +1762,16 @@ async fn serve_watch(
                 break;
             };
             match next {
-                Ok(new_binding) => binding = new_binding,
+                Ok(new_binding) => {
+                    binding = new_binding;
+                    if req["expectedSession"].is_string()
+                        && write_watch(&mut writer, &json!({"watchAck":binding.ack(&id)}))
+                            .await
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
                 Err(error) => {
                     let _ = write_watch(&mut writer, &json!({"watchError":error.json()})).await;
                     let _ = timeout(Duration::from_secs(1), &mut closed).await;

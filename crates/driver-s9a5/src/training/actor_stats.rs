@@ -1,7 +1,10 @@
 //! Character attributes in the current training actor. Read only under the
 //! caller's owner-thread, local-character and career checks.
 use super::read;
-use serde_json::{Value, json};
+use dnf_actor_sample::{decode, passive_fields};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 use std::sync::OnceLock;
 
 // N2 subtype 1 first widens two DWORDs and four WORDs. The setter then
@@ -25,22 +28,6 @@ fn layout(base: usize) -> bool {
     }) == Some(base)
 }
 
-fn decode(wire: &[u8; 24], layer: &[u8; 32], active: &[u8; 32], alternate: bool) -> Option<Value> {
-    let word = |bytes: &[u8], i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
-    let raw: [u32; 6] = std::array::from_fn(|i| word(wire, i * 4));
-    if raw[0] == 0 || raw[1] == 0 || raw[2..].iter().any(|&n| n > u16::MAX.into()) {
-        return None;
-    }
-    let base: [i32; 4] = std::array::from_fn(|i| word(layer, i * 8) as i32);
-    let panel: [i32; 4] = std::array::from_fn(|i| word(active, i * 8) as i32);
-    let factors: [f32; 4] = std::array::from_fn(|i| f32::from_bits(word(active, i * 8 + 4)));
-    factors.iter().all(|v| v.is_finite()).then(|| {
-        json!({
-            "raw":raw, "base":base, "panel":panel, "panelFactors":factors, "alternate":alternate
-        })
-    })
-}
-
 // Same active stat layer as baseStats. The native effect switch updates 4/5/48/49
 // as integer + factor, 15/16/50 as additive floats and 67/68 as physical/magical multipliers.
 // Keep the source fields distinct from final post-defense damage.
@@ -55,32 +42,21 @@ fn passive_stats(base: usize, active: usize) -> Option<Value> {
             && read(base + 0x54b98c0) == Some(*b"\xf3\x41\x0f\x58\x87\x2c\x02\x00\x00")
             && read(base + 0x54ba9ff) == Some(*b"\xf3\x41\x0f\x58\x87\x20\x02\x00\x00")
             && read(base + 0x54baf1b) == Some(*b"\xf3\x41\x0f\x59\x87\x60\x03\x00\x00")
-            && read(base + 0x54baed5) == Some(*b"\xf3\x41\x0f\x59\x87\x5c\x03\x00\x00")).then_some(base)
-    }) != Some(base) {
+            && read(base + 0x54baed5) == Some(*b"\xf3\x41\x0f\x59\x87\x5c\x03\x00\x00"))
+        .then_some(base)
+    }) != Some(base)
+    {
         return None;
     }
     let bytes = read::<0x1a0>(active.checked_add(0x1c4)?)?;
     passive_fields(&bytes)
 }
 
-fn passive_fields(raw: &[u8; 0x1a0]) -> Option<Value> {
-    let int = |offset: usize| i32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap());
-    let float = |offset| {
-        let value = f32::from_bits(int(offset) as u32);
-        value.is_finite().then_some(value)
-    };
-    let pair = |i| Some(json!([int(i), float(i + 4)?]));
-    Some(json!({
-        "4":pair(0)?, "5":pair(8)?, "48":pair(16)?, "49":pair(24)?,
-        "15":float(0x58)?, "16":float(0x5c)?, "50":float(0x68)?,
-        "67":float(0x198)?, "68":float(0x19c)?,
-    }))
-}
-
 // The hit callbacks add and remove this pair within a single settlement.
 // Hold-time values can expose a leak, not the actual reduction of a given hit.
 pub(super) fn incoming(base: usize, actor: usize) -> Option<[f32; 2]> {
-    if !layout(base) || read(base + 0x41fcba)? != *b"\xf3\x0f\x58\x80\x14\x02\x00\x00"
+    if !layout(base)
+        || read(base + 0x41fcba)? != *b"\xf3\x0f\x58\x80\x14\x02\x00\x00"
         || read(base + 0x41fd02)? != *b"\xf3\x0f\x58\x80\x18\x02\x00\x00"
     {
         return None;
@@ -93,8 +69,8 @@ pub(super) fn incoming(base: usize, actor: usize) -> Option<[f32; 2]> {
     let alternate = mode()?;
     let offset = if alternate { 0x119a8 } else { 0x3800 };
     let bytes = read::<8>(actor.checked_add(offset + 0x214)?)?;
-    let pair = [f32::from_le_bytes(bytes[..4].try_into().ok()?), f32::from_le_bytes(bytes[4..].try_into().ok()?)];
-    (mode()? == alternate && pair.iter().all(|x| x.is_finite())).then_some(pair)
+    (mode()? == alternate).then_some(())?;
+    dnf_actor_sample::incoming(bytes)
 }
 
 pub(super) fn sample(base: usize, actor: usize) -> Option<(Value, Option<Value>)> {
@@ -147,13 +123,13 @@ fn vigilante_distinguishes_received_base_and_active_attributes() {
 
 // S9A5 virtual BC0 uses effective row 3 with the non-preview branch of
 // 6676780. Preserve the original f32 product, then f64 add/multiply order.
-fn health(current: i64, row: &[u8; 0x38]) -> Option<driver_dnf::Vital> {
+fn health(current: i64, row: &[u8; 0x38]) -> Option<dnf_native::Vital> {
     let factor = |i: usize| f32::from_le_bytes(row[i..i + 4].try_into().unwrap());
     let wide = |i: usize| i64::from_le_bytes(row[i..i + 8].try_into().unwrap());
     let scale = factor(12) * factor(8) * factor(16) * factor(20);
     let limit = factor(0x18);
-    let mut max = (wide(0) as f64 * f64::from(scale) + wide(0x28) as f64)
-        * (1.0 + f64::from(factor(0x34)));
+    let mut max =
+        (wide(0) as f64 * f64::from(scale) + wide(0x28) as f64) * (1.0 + f64::from(factor(0x34)));
     if !limit.is_finite() || !max.is_finite() {
         return None;
     }
@@ -163,10 +139,13 @@ fn health(current: i64, row: &[u8; 0x38]) -> Option<driver_dnf::Vital> {
     if max < 1.0 || max >= i64::MAX as f64 || !(0..=max as i64).contains(&current) {
         return None;
     }
-    Some(driver_dnf::Vital { current: current as u64, max: max as u64 })
+    Some(dnf_native::Vital {
+        current: current as u64,
+        max: max as u64,
+    })
 }
 
-pub(super) fn hp(base: usize, actor: (usize, usize)) -> Option<driver_dnf::Vital> {
+pub(super) fn hp(base: usize, actor: (usize, usize)) -> Option<dnf_native::Vital> {
     use crate::{native::pointer, world};
     static MATCHED: OnceLock<Option<usize>> = OnceLock::new();
     let matched = MATCHED.get_or_init(|| {
@@ -186,7 +165,11 @@ pub(super) fn hp(base: usize, actor: (usize, usize)) -> Option<driver_dnf::Vital
     }
     let mode = || read(base + 0xc571430).map(|b| i32::from_le_bytes(b) > 0);
     let alternate = mode()?;
-    let row = read(actor.0.checked_add(if alternate { 0x119a8 } else { 0x3800 })?)?;
+    let row = read(
+        actor
+            .0
+            .checked_add(if alternate { 0x119a8 } else { 0x3800 })?,
+    )?;
     let current = crate::room_enemies::player_hp(base, actor.0)?;
     if mode()? != alternate || world::player_actor(base)? != actor {
         return None;
@@ -201,7 +184,10 @@ fn vigilante_hp_uses_effective_max_and_preserves_zero() {
     for i in [8, 12, 16, 20] {
         row[i..i + 4].copy_from_slice(&1f32.to_le_bytes());
     }
-    assert_eq!(json!(health(0, &row)), json!({"current":0,"max":5_000_000_000u64}));
+    assert_eq!(
+        json!(health(0, &row)),
+        json!({"current":0,"max":5_000_000_000u64})
+    );
     row[0x28..0x30].copy_from_slice(&3i64.to_le_bytes());
     row[0x34..].copy_from_slice(&0.5f32.to_le_bytes());
     row[0x18..0x1c].copy_from_slice(&0.5f32.to_le_bytes());

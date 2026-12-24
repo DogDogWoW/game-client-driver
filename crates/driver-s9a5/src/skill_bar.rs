@@ -1,10 +1,8 @@
 use crate::native::{image, pointer, read};
 use crate::{roster::Binding, window_thread, world};
-use driver_dnf::{DriverError, DriverResult};
+use driver_api::{DriverError, DriverResult};
 use serde_json::{json, Value};
 
-pub(crate) const EXTENSION: &str = "s9a5.skill_bar";
-pub(crate) const LAYOUT_EXTENSION: &str = "s9a5.skill_bar_layout";
 #[path = "skill_bar_drag.rs"]
 pub(crate) mod drag;
 
@@ -93,7 +91,7 @@ fn slot_rect(base: usize, hud: usize, slot: usize) -> Option<Rectangle> {
     (rect.width > 0 && rect.height > 0).then_some(rect)
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Sample {
     actor: (usize, usize),
     page: u32,
@@ -101,9 +99,86 @@ struct Sample {
     skills: [Option<u32>; SLOT_COUNT],
 }
 
-fn capture(base: usize) -> Option<Sample> {
-    let actor = world::dungeon_actor(base)?;
-    capture_for(base, actor).map(|(sample, _)| sample)
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Shortcuts {
+    sample: Sample,
+    links: [usize; SLOT_COUNT],
+    levels: [Option<u32>; SLOT_COUNT],
+}
+
+impl Shortcuts {
+    fn value(&self) -> Value {
+        json!({"page":self.sample.page, "slots":self.sample.skills, "levels":self.levels})
+    }
+
+    fn complete(&self) -> bool {
+        self.sample
+            .skills
+            .iter()
+            .zip(self.levels)
+            .all(|(skill, level)| skill.is_none() || level.is_some())
+    }
+}
+
+// The stored level belongs to the current learned page. Do not call the
+// actor's missing-skill getter, which can allocate a new skill on a read.
+fn level_layout(base: usize) -> bool {
+    read(base + 0x535_9c63) == Some(*b"\x8b\x84\xb7\xf0\x1a\x00\x00")
+}
+
+fn learned_layout(base: usize) -> bool {
+    level_layout(base)
+        && read(base + 0x518_6328)
+            == Some(*b"\x48\x8d\x04\x76\x48\x8d\x0c\xc1\x48\x81\xc1\x70\x99\x00\x00")
+}
+
+pub(crate) fn levels_supported() -> bool {
+    binding().is_some_and(learned_layout)
+}
+
+fn level(skill: usize) -> Option<u32> {
+    if skill == 0 {
+        return None;
+    }
+    word(skill.checked_add(0x1af0)?).filter(|&level| u8::try_from(level).is_ok())
+}
+
+fn capture(base: usize) -> Option<Shortcuts> {
+    let actor = world::player_actor(base)?;
+    let (sample, links) = capture_for(base, actor)?;
+    Some(Shortcuts {
+        sample,
+        links,
+        levels: if level_layout(base) {
+            links.map(level)
+        } else {
+            [None; SLOT_COUNT]
+        },
+    })
+}
+
+pub(crate) fn learned_level(base: usize, actor: (usize, usize), id: u32) -> Option<u32> {
+    let page = training_page(base, actor)?;
+    let row = training_skill(base, actor, page, id)?;
+    let current = level(row.0)?;
+    (training_page(base, actor)? == page && training_skill(base, actor, page, id)? == row)
+        .then_some(current)
+}
+
+pub(crate) fn learned(scene: Binding, id: u32) -> DriverResult<(Value, Value)> {
+    window_thread::call(move || {
+        let base = binding().ok_or_else(unavailable)?;
+        let actor = crate::inventory::town_actor(scene, base).ok_or_else(unavailable)?;
+        let character = crate::inventory::character_name(actor.0).ok_or_else(unavailable)?;
+        let level = learned_level(base, actor, id).ok_or_else(unavailable)?;
+        if crate::inventory::town_actor(scene, base) != Some(actor) {
+            return Err(unavailable());
+        }
+        Ok((
+            json!({"skillId":id,"level":level}),
+            json!({"character":character,"levelSource":"learned"}),
+        ))
+    })
 }
 
 // Training uses the job-specific player vtable. Keep the same shortcut and
@@ -116,14 +191,14 @@ pub(crate) fn training_skills(
         return None;
     }
     let (sample, pointers) = capture_for(base, actor)?;
-    Some((sample.page, std::array::from_fn(|i| sample.skills[i].map(|id| (id, pointers[i])))))
+    Some((
+        sample.page,
+        std::array::from_fn(|i| sample.skills[i].map(|id| (id, pointers[i]))),
+    ))
 }
 
 fn training_page(base: usize, actor: (usize, usize)) -> Option<u32> {
-    if binding()? != base || world::player_actor(base)? != actor
-        || read(base + 0x518_6328)? != *b"\x48\x8d\x04\x76\x48\x8d\x0c\xc1\x48\x81\xc1\x70\x99\x00\x00"
-        || read(base + 0x535_9c63)? != *b"\x8b\x84\xb7\xf0\x1a\x00\x00"
-    {
+    if binding()? != base || world::player_actor(base)? != actor || !learned_layout(base) {
         return None;
     }
     let page = word(actor.0 + 0xf970)?;
@@ -134,7 +209,10 @@ fn training_page(base: usize, actor: (usize, usize)) -> Option<u32> {
 }
 
 fn training_skill(
-    base: usize, actor: (usize, usize), page: u32, id: u32,
+    base: usize,
+    actor: (usize, usize),
+    page: u32,
+    id: u32,
 ) -> Option<(usize, usize, usize, [u8; 16])> {
     if id as usize >= PAGE_SKILLS {
         return None;
@@ -143,7 +221,8 @@ fn training_skill(
     let link = read::<16>(row + 8)?;
     let control = usize::from_le_bytes(link[..8].try_into().ok()?);
     let skill = usize::from_le_bytes(link[8..].try_into().ok()?).checked_sub(0x10)?;
-    if control == 0 || word(control.checked_add(8)?)? == 0
+    if control == 0
+        || word(control.checked_add(8)?)? == 0
         || pointer(skill)? != base + SKILL_TABLE
         || pointer(skill.checked_add(0x98)?)? != actor.1
         || pointer(skill.checked_add(0xa0)?)? != actor.0 + 0x30
@@ -175,8 +254,10 @@ fn basic_174(base: usize, actor: (usize, usize), page: u32) -> Option<Value> {
     type Getter = unsafe extern "system" fn(usize, i32) -> i32;
     let level: Getter = unsafe { std::mem::transmute(base + 0x5186b70) };
     let attack: Getter = unsafe { std::mem::transmute(base + 0x5179be0) };
-    let row = driver_dnf::training_tp::basic_174(unsafe { level(actor.0, 174) },
-        |action| unsafe { attack(actor.0, action) })?;
+    let row =
+        dnf_native::training_tp::basic_174(unsafe { level(actor.0, 174) }, |action| unsafe {
+            attack(actor.0, action)
+        })?;
     (training_skill(base, actor, page, 174)? == current).then_some(row)
 }
 
@@ -193,12 +274,13 @@ pub(crate) fn training_tp(base: usize, actor: (usize, usize)) -> Option<Value> {
     }
     // Owner thread only. The attack getter uses index 1 for the effective
     // level when passed -1. No attack object, cast or hit is created here.
-    let level: unsafe extern "system" fn(usize, i32) -> i32 = unsafe { std::mem::transmute(base + 0x5359b00) };
+    let level: unsafe extern "system" fn(usize, i32) -> i32 =
+        unsafe { std::mem::transmute(base + 0x5359b00) };
     let bonus: unsafe extern "system" fn(usize, i32, f32, i32, usize, i32) -> i32 =
         unsafe { std::mem::transmute(base + 0x5352f10) };
     let parameter: unsafe extern "system" fn(usize, i32, usize) -> i32 =
         unsafe { std::mem::transmute(base + 0x5358410) };
-    let mut sample = driver_dnf::training_tp::sample(
+    let mut sample = dnf_native::training_tp::sample(
         page as usize,
         |id| training_skill(base, actor, page, id).map(|row| row.0),
         |s| unsafe { level(s, 1) },
@@ -230,20 +312,32 @@ pub(crate) fn training_fields(
     let mut field = |id: u32, expanded: bool| {
         let (skill, control, row, link) = training_skill(base, actor, page, id)?;
         let value = if expanded {
-            if !icon_layout { return None; }
-            let [value @ 0..=1] = read(skill.checked_add(0x1d39)?)? else { return None };
+            if !icon_layout {
+                return None;
+            }
+            let [value @ 0..=1] = read(skill.checked_add(0x1d39)?)? else {
+                return None;
+            };
             value
         } else {
             u8::try_from(word(skill.checked_add(0x1af0)?)?).ok()?
         };
-        let color = (expanded && color_layout).then(|| crate::training::hud_text(skill.checked_add(0x1ac8)?)).flatten();
-        if read::<16>(row + 8)? != link || word(control + 8)? == 0 { return None; }
-        if expanded { colors.insert(id, color); }
+        let color = (expanded && color_layout)
+            .then(|| crate::training::hud_text(skill.checked_add(0x1ac8)?))
+            .flatten();
+        if read::<16>(row + 8)? != link || word(control + 8)? == 0 {
+            return None;
+        }
+        if expanded {
+            colors.insert(id, color);
+        }
         Some(value)
     };
-    let mut ranks: std::collections::BTreeMap<_, _> = ids.map(|id| (id, field(id, false))).collect();
+    let mut ranks: std::collections::BTreeMap<_, _> =
+        ids.map(|id| (id, field(id, false))).collect();
     ranks.extend(icons.iter().map(|&id| (id, field(id, true))));
-    (world::player_actor(base)? == actor && word(actor.0 + 0xf970)? == page).then_some((ranks, colors))
+    (world::player_actor(base)? == actor && word(actor.0 + 0xf970)? == page)
+        .then_some((ranks, colors))
 }
 
 fn capture_for(base: usize, actor: (usize, usize)) -> Option<(Sample, [usize; SLOT_COUNT])> {
@@ -266,8 +360,12 @@ fn capture_for(base: usize, actor: (usize, usize)) -> Option<(Sample, [usize; SL
     for (slot, row) in rows.chunks_exact(ROW_BYTES).enumerate() {
         let owner = usize::from_le_bytes(row[8..16].try_into().ok()?);
         let handle = usize::from_le_bytes(row[16..24].try_into().ok()?);
-        if owner == 0 || word(owner + 8)? == 0 {
+        if owner == 0 && handle == 0 {
             continue;
+        }
+        if owner == 0 || word(owner.checked_add(8)?)? == 0 {
+            // An expired skill reference is not proof of an empty target.
+            return None;
         }
         let skill = handle.checked_sub(0x10)?;
         if pointer(skill)? != base + SKILL_TABLE
@@ -287,53 +385,116 @@ fn capture_for(base: usize, actor: (usize, usize)) -> Option<(Sample, [usize; SL
         skills[slot] = Some(id);
         pointers[slot] = skill;
     }
-    Some((Sample { actor, page, shortcuts, skills }, pointers))
+    Some((
+        Sample {
+            actor,
+            page,
+            shortcuts,
+            skills,
+        },
+        pointers,
+    ))
 }
 
-pub(crate) fn query(scene: Binding, dungeon_entered: bool) -> DriverResult<Value> {
+fn unavailable() -> DriverError {
+    DriverError::new(
+        "not_loaded",
+        "The active skill bar and its owner cannot be verified",
+    )
+}
+
+pub(crate) fn query(scene: Binding, dungeon_entered: bool) -> DriverResult<(Value, Value, bool)> {
     window_thread::call(move || {
-        let unavailable = || DriverError::new("not_loaded", "S9A5 active skill bar is unavailable");
-        match scene.scene() {
-            Some("town") => {}
-            Some("dungeon_loading") if dungeon_entered => {}
-            _ => return Err(unavailable()),
+        let at = scene.scene().ok_or_else(unavailable)?;
+        if at != "town" && !(at == "dungeon_loading" && dungeon_entered) {
+            return Err(unavailable());
         }
         let base = binding().ok_or_else(unavailable)?;
         let first = capture(base).ok_or_else(unavailable)?;
-        if capture(base).as_ref() != Some(&first) {
+        let name = crate::inventory::character_name(first.sample.actor.0);
+        if capture(base) != Some(first) || scene.scene() != Some(at) {
             return Err(unavailable());
         }
-        let slots: Vec<_> = first
-            .skills
-            .into_iter()
-            .enumerate()
-            .map(|(slot, skill_id)| json!({"slot": slot, "skill_id": skill_id}))
-            .collect();
-        Ok(json!({"page": first.page, "slots": slots}))
+        Ok((first.value(), json!({"character":name}), first.complete()))
     })
 }
 
-pub(crate) fn layout(scene: Binding) -> DriverResult<Value> {
-    window_thread::call(move || {
-        let unavailable = || DriverError::new("not_loaded", "S9A5 skill bar layout is unavailable");
-        if scene.scene() != Some("town") {
-            return Err(unavailable());
-        }
-        let base = layout_binding().ok_or_else(unavailable)?;
-        let (_, hud) = hud(base).ok_or_else(unavailable)?;
-        let sample = capture(base).ok_or_else(unavailable)?;
-        let slots = sample
-            .skills
-            .into_iter()
+#[derive(Default)]
+pub(crate) struct Window {
+    sequence: u64,
+    current: Option<Layout>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Layout {
+    epoch: u64,
+    manager: usize,
+    hud: usize,
+    character: Option<String>,
+    shortcuts: Shortcuts,
+    rects: [Rectangle; SLOT_COUNT],
+}
+
+impl Window {
+    pub(crate) fn layout(
+        &mut self,
+        scene: Binding,
+        epoch: u64,
+    ) -> DriverResult<(Value, Value, bool)> {
+        let previous = self.current.take();
+        let (layout, idle) = window_thread::call(move || {
+            let base = layout_binding().ok_or_else(unavailable)?;
+            if scene.scene() != Some("town") {
+                return Err(unavailable());
+            }
+            let (manager, active_hud) = hud(base).ok_or_else(unavailable)?;
+            let shortcuts = capture(base).ok_or_else(unavailable)?;
+            let character = crate::inventory::character_name(shortcuts.sample.actor.0);
+            let rects = (0..SLOT_COUNT)
+                .map(|i| slot_rect(base, active_hud, i))
+                .collect::<Option<Vec<_>>>()
+                .and_then(|v| v.try_into().ok())
+                .ok_or_else(unavailable)?;
+            if capture(base) != Some(shortcuts)
+                || hud(base) != Some((manager, active_hud))
+                || scene.scene() != Some("town")
+            {
+                return Err(unavailable());
+            }
+            Ok((
+                Layout {
+                    epoch,
+                    manager,
+                    hud: active_hud,
+                    character,
+                    shortcuts,
+                    rects,
+                },
+                drag::available(base, manager),
+            ))
+        })?;
+        let controls: Vec<_> = layout
+            .rects
+            .iter()
             .enumerate()
-            .map(|(slot, skill_id)| {
-                let rect = slot_rect(base, hud, slot)?;
-                Some(json!({"slot":slot,"skill_id":skill_id,"rect":{
-                    "x":rect.x,"y":rect.y,"width":rect.width,"height":rect.height
-                }}))
+            .map(|(slot, rect)| {
+                json!({"slot":slot,"skillId":layout.shortcuts.sample.skills[slot],"rect":{
+                "x":rect.x,"y":rect.y,"width":rect.width,"height":rect.height}})
             })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(unavailable)?;
-        Ok(json!({"page":sample.page,"slots":slots}))
-    })
+            .collect();
+        if previous.as_ref() != Some(&layout) {
+            self.sequence = self.sequence.checked_add(1).ok_or_else(unavailable)?;
+        }
+        let ready = idle && layout.character.is_some();
+        let reference = ready.then(|| format!("s9a5:shortcuts:{}", self.sequence));
+        let value = json!({"shortcuts":layout.shortcuts.value(),"shortcutUi":{
+            "status": if ready {"ready"} else if idle {"unavailable"} else {"busy"}, "windowRef":reference,"released":idle,
+            "pointerIdle":idle,"hudActive":true,"controls":controls}});
+        let scope = json!({"character":layout.character});
+        let complete = layout.shortcuts.complete() && layout.character.is_some();
+        if ready {
+            self.current = Some(layout);
+        }
+        Ok((value, scope, complete))
+    }
 }

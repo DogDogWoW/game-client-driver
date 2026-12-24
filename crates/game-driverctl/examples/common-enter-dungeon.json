@@ -1,9 +1,9 @@
 {
-  "inputs": {"entryDungeonId":200,"entryDifficultyIndex":0,"entryTimeoutMs":30000},
+  "inputs": {"entryDungeonId":200,"entryDifficultyIndex":0,"entryTimeoutMs":30000,"acceptUnverifiedCost":false},
   "steps": [
     {"method":"state.read","params":{"paths":["/scene","/character"]},"capture":{"entryCursor":"/cursor","entryCharacter":"/values/~1character"},"assert":[{"path":"/values/~1scene","equals":"dungeon_select"}]},
-    {"method":"act","params":{"action":{"kind":"select_dungeon","dungeonId":{"$ref":"entryDungeonId"},"difficultyIndex":{"$ref":"entryDifficultyIndex"}}},"assert":[{"path":"/status","equals":"observed"},{"path":"/detail/dungeonId","equals":{"$ref":"entryDungeonId"}},{"path":"/detail/difficultyIndex","equals":{"$ref":"entryDifficultyIndex"}}]},
-    {"method":"act","params":{"action":{"kind":"enter_selected_dungeon","dungeonId":{"$ref":"entryDungeonId"},"difficultyIndex":{"$ref":"entryDifficultyIndex"}}},"assert":[{"path":"/status","equals":"dispatched"}]},
+    {"method":"biz","params":["act","dungeon.select_by_id",{"dungeonId":{"$ref":"entryDungeonId"},"difficultyIndex":{"$ref":"entryDifficultyIndex"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"observed"},{"path":"/receipt/detail/dungeonId","equals":{"$ref":"entryDungeonId"}},{"path":"/receipt/detail/difficultyIndex","equals":{"$ref":"entryDifficultyIndex"}}]},
+    {"method":"biz","params":["act","dungeon.enter_selected",{"dungeonId":{"$ref":"entryDungeonId"},"difficultyIndex":{"$ref":"entryDifficultyIndex"},"acceptUnverifiedCost":{"$ref":"acceptUnverifiedCost"}},"--contract-version","1.0"],"assert":[{"path":"/phase","equals":"dispatched"}]},
     {"method":"wait","params":{"sequence":[{"kind":"scene.dungeon_selected","data":{"selection":{"id":{"$ref":"entryDungeonId"},"difficultyIndex":{"$ref":"entryDifficultyIndex"}}}},{"kind":"scene.dungeon_entered","data":{"dungeonId":{"$ref":"entryDungeonId"}}}],"data":{"character":{"$ref":"entryCharacter"}},"cursor":{"$ref":"entryCursor"},"timeoutMs":{"$ref":"entryTimeoutMs"}},"assert":[{"path":"/matched","equals":true}],"capture":{"entryRun":"/events/1/data/runId","entryMap":"/events/1/data/mapIndex","entryAfter":"/cursor"}},
     {"method":"state.read","params":{"paths":["/scene","/character","/details/dungeon_id","/details/dungeon_run_id","/details/map_index"]},"assert":[{"path":"/values","equals":{"/scene":"dungeon","/character":{"$ref":"entryCharacter"},"/details/dungeon_id":{"$ref":"entryDungeonId"},"/details/dungeon_run_id":{"$ref":"entryRun"},"/details/map_index":{"$ref":"entryMap"}}}]}
   ]

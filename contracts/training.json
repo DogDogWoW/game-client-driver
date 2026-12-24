@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.monster",
+      "contractVersion": "1.0",
+      "description": "读取修炼场当前怪物选项，不展开选择器，不召唤。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["index","monsterId","monsterName","changed","active","aiOff","procActionOff"],"properties":{"index":{"type":"integer","minimum":0},"monsterId":{"type":"integer","minimum":0},"monsterName":{"type":["string","null"]},"changed":{"type":"boolean"},"active":{"type":["boolean","null"]},"aiOff":{"type":["boolean","null"]},"procActionOff":{"type":["boolean","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "action",
+      "id": "training.select_monster",
+      "contractVersion": "1.0",
+      "description": "仅选择支持的修炼怪物并核对回读，不召唤、不攻击。",
+      "params": {"type":"object","required":["character","visitId","monsterId"],"properties":{"character":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":1},"monsterId":{"type":"integer","minimum":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string"},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"index":{"type":"integer","minimum":0},"monsterId":{"type":"integer","minimum":0},"monsterName":{"type":["string","null"]},"changed":{"type":"boolean"},"active":{"type":["boolean","null"]},"aiOff":{"type":["boolean","null"]},"procActionOff":{"type":["boolean","null"]},"character":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":1}}}}},
+      "reads": ["training.monster"],
+      "requires": [{"type":"query","id":"training.monster","contractVersion":"1.0"}]
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.critical",
+      "contractVersion": "1.0",
+      "description": "读取最大暴击复选框及可用性，不改变勾选。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["original","checked","changed","visible","enabled"],"properties":{"original":{"type":"boolean"},"checked":{"type":"boolean"},"changed":{"type":"boolean"},"visible":{"type":"boolean"},"enabled":{"type":"boolean"}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "action",
+      "id": "training.set_critical",
+      "contractVersion": "1.0",
+      "description": "勾选或取消最大暴击选项。复选框状态不能证明战斗暴击结果。",
+      "params": {"type":"object","required":["character","visitId","checked"],"properties":{"character":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":1},"checked":{"type":"boolean"}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string"},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"original":{"type":"boolean"},"checked":{"type":"boolean"},"changed":{"type":"boolean"},"visible":{"type":"boolean"},"enabled":{"type":"boolean"},"character":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":1}}}}},
+      "reads": ["training.critical"],
+      "requires": [{"type":"query","id":"training.critical","contractVersion":"1.0"}]
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.health",
+      "contractVersion": "1.0",
+      "description": "读取玩家生命比例选择器及可用选项，不更改当前选择。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["status","selectedIndex","percent","options"],"properties":{"status":{"type":"string","minLength":1},"selectedIndex":{"type":"integer","minimum":0},"percent":{"type":"integer"},"options":{"type":"array","items":{"type":"integer"}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "action",
+      "id": "training.select_health",
+      "contractVersion": "1.0",
+      "description": "按百分比选择训练生命选项，重复项须提供对应索引。控件确认不能证明实际生命变化。",
+      "params": {"type":"object","required":["character","visitId","percent"],"properties":{"character":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":1},"percent":{"type":"integer","minimum":0,"maximum":100},"index":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string"},"detail":{"type":["object","null"],"required":[],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string"},"status":{"type":"string","minLength":1},"selectedIndex":{"type":"integer","minimum":0},"percent":{"type":"integer"},"options":{"type":"array","items":{"type":"integer"}},"character":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":1}}}}},
+      "reads": ["training.health"],
+      "requires": [{"type":"query","id":"training.health","contractVersion":"1.0"}]
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.skill_objects",
+      "contractVersion": "1.0",
+      "description": "读取训练房指定技能对应对象族的归属、位置、动画和状态。未读到有效表时返回未知。",
+      "params": {"type":"object","required":["skillId"],"properties":{"skillId":{"type":"integer","minimum":0,"maximum":4294967295}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["objects"],"properties":{"objects":{"type":["array","null"],"items":{"type":"object"}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.cutting_shadow",
+      "contractVersion": "1.0",
+      "description": "读取斩影技当前目标、候选和实际命中序列，保留重复接触与不可读项。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["targets","sequence","selectedUid","candidates","hits"],"properties":{"targets":{"type":"array","items":{"type":"object"}},"sequence":{"type":["integer","null"]},"selectedUid":{"type":["integer","null"]},"candidates":{"type":["array","null"],"items":{"type":"integer","minimum":0}},"hits":{"type":["array","null"],"items":{"type":"integer","minimum":0}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.shortcut_icons",
+      "contractVersion": "1.0",
+      "description": "读取技能页、快捷图标、魔法值、形态、能量及移动状态。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["page","shortcutIcons","currentMp","form","energy","capacity","movement"],"properties":{"page":{"type":"integer","minimum":0},"shortcutIcons":{"type":"array","items":{"type":"object"}},"currentMp":{"type":["integer","null"]},"form":{"type":["integer","null"]},"energy":{"type":["integer","null"]},"capacity":{"type":["integer","null"]},"movement":{"type":["object","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.buff",
+      "contractVersion": "1.0",
+      "description": "在空闲状态读取技能 115 的效果、状态条目及图标，不施放技能。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["effect115","rows","icon"],"properties":{"effect115":{"type":["object","null"]},"rows":{"type":["array","null"],"items":{"type":"object"}},"icon":{"type":["object","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.tp",
+      "contractVersion": "1.0",
+      "description": "在空闲状态读取 TP 参数列、防御及觉醒选择。数值为技能系数，不代表实际伤害。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["page","tpColumns","guard111","awakening271","basic174"],"properties":{"page":{"type":"integer","minimum":0},"tpColumns":{"type":"object"},"guard111":{"type":["object","null"]},"awakening271":{"type":"object"},"basic174":{"type":["object","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "query",
+      "id": "training.panel",
+      "contractVersion": "1.0",
+      "description": "按需读回修炼场面板、控件、职业、武器、冷却及伤害统计。未激活时给出原因，未知读数不作零值处理。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["active"],"properties":{"active":{"type":"boolean"},"reason":{"type":"string","minLength":1},"dungeonEntry":{"type":["object","null"]},"visit":{"type":"integer","minimum":0},"character":{"type":["string","null"]},"summon":{"type":"object"},"clear":{"type":"object"},"resetSkillCooldown":{"type":"object"},"returnToTown":{"type":"object"},"skillCooldowns":{"type":["object","null"]},"totalDamage":{"type":["integer","null"],"minimum":0},"hitCount":{"type":["integer","null"],"minimum":0},"weapon":{"type":["object","null"]},"hunter":{"type":["object","null"]},"actorCareer":{"type":["object","null"]},"vigilante":{"type":["object","null"]},"trainingDamage":{"type":["object","null"]},"monsterName":{"type":["string","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "training",
+      "type": "action",
+      "id": "training.summon",
+      "contractVersion": "1.0",
+      "description": "使用当前修炼场面板已列出的可用按钮召唤当前选定的训练目标。仅投递一次，效果另行核对。",
+      "params": {"type":"object","required":["node"],"properties":{"node":{"type":"string","minLength":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"panel":{"type":"string","minLength":1},"choice":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":0},"dungeonId":{"type":"integer","minimum":0},"nativeId":{"type":"string","minLength":1},"nativeEvent":{"type":"string","minLength":1},"monsterName":{"type":["string","null"]}}}}},
+      "reads": ["training.panel"],
+      "requires": [{"type":"query","id":"training.panel","contractVersion":"1.0"}]
+    },
+    {
+      "module": "training",
+      "type": "action",
+      "id": "training.clear",
+      "contractVersion": "1.0",
+      "description": "使用当前修炼场面板已列出的可用按钮清除当前召唤物。仅投递一次，效果另行核对。",
+      "params": {"type":"object","required":["node"],"properties":{"node":{"type":"string","minLength":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"panel":{"type":"string","minLength":1},"choice":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":0},"dungeonId":{"type":"integer","minimum":0},"nativeId":{"type":"string","minLength":1},"nativeEvent":{"type":"string","minLength":1},"monsterName":{"type":["string","null"]}}}}},
+      "reads": ["training.panel"],
+      "requires": [{"type":"query","id":"training.panel","contractVersion":"1.0"}]
+    },
+    {
+      "module": "training",
+      "type": "action",
+      "id": "training.reset_skill_cooldown",
+      "contractVersion": "1.0",
+      "description": "使用当前修炼场面板已列出的可用按钮重置技能冷却。仅投递一次，效果另行核对。",
+      "params": {"type":"object","required":["node"],"properties":{"node":{"type":"string","minLength":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"panel":{"type":"string","minLength":1},"choice":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":0},"dungeonId":{"type":"integer","minimum":0},"nativeId":{"type":"string","minLength":1},"nativeEvent":{"type":"string","minLength":1},"monsterName":{"type":["string","null"]}}}}},
+      "reads": ["training.panel"],
+      "requires": [{"type":"query","id":"training.panel","contractVersion":"1.0"}]
+    },
+    {
+      "module": "training",
+      "type": "action",
+      "id": "training.return_to_town",
+      "contractVersion": "1.0",
+      "description": "使用当前修炼场面板已列出的可用按钮发起修炼场返城。仅投递一次，效果另行核对。",
+      "params": {"type":"object","required":["node"],"properties":{"node":{"type":"string","minLength":1}},"additionalProperties":false},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"notExecuted":{"type":"boolean"},"released":{"type":["boolean","null"]},"code":{"type":"string","minLength":1},"panel":{"type":"string","minLength":1},"choice":{"type":"string","minLength":1},"visitId":{"type":"integer","minimum":0},"dungeonId":{"type":"integer","minimum":0},"nativeId":{"type":"string","minLength":1},"nativeEvent":{"type":"string","minLength":1},"monsterName":{"type":["string","null"]}}}}},
+      "reads": ["training.panel"],
+      "requires": [{"type":"query","id":"training.panel","contractVersion":"1.0"}]
+    }
+  ]
+}

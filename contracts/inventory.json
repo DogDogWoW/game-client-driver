@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "module": "inventory",
+      "type": "query",
+      "id": "inventory.window_state",
+      "contractVersion": "1.0",
+      "description": "读取城镇背包开关和当前引用，原生状态不可读时保留空值。",
+      "params": {"type":"object","required":[],"properties":{},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["open","windowRef"],"properties":{"open":{"type":["boolean","null"]},"windowRef":{"type":["string","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "inventory",
+      "type": "query",
+      "id": "inventory.pet_slots",
+      "contractVersion": "1.0",
+      "description": "按 pet:序号指定宠物格，或以 offset、limit 分页。两种方式互斥，未加载时槽位总数和续页偏移为空。",
+      "params": {"type":"object","required":[],"properties":{"slots":{"type":"array","items":{"type":"string","minLength":1},"maxItems":32},"offset":{"type":"integer","minimum":0,"maximum":272},"limit":{"type":"integer","minimum":1,"maximum":32}},"additionalProperties":false},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["status","character","source","slots","totalSlots","nextOffset"],"properties":{"status":{"type":"string","enum":["loaded","not_loaded"]},"character":{"type":["string","null"]},"source":{"type":"string","minLength":1},"slots":{"type":"array","items":{"type":"object","required":["slot","occupancy"],"properties":{"slot":{"type":"string","minLength":1},"occupancy":{"type":"string","enum":["empty","occupied","unknown"]},"itemId":{"type":["integer","null"]},"count":{"type":["integer","null"]}}}},"totalSlots":{"type":["integer","null"]},"nextOffset":{"type":["integer","null"]}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    },
+    {
+      "module": "inventory",
+      "type": "action",
+      "id": "inventory.use_shortcut",
+      "contractVersion": "1.0",
+      "description": "核对角色、快捷格与物品编号后使用一次快捷物品，消耗和效果需另行读回。",
+      "params": {"type":"object","additionalProperties":false,"required":["slot","expectedItemId"],"properties":{"slot":{"type":"string","enum":["3","4","5","6","7","8"]},"expectedItemId":{"type":"integer","minimum":1,"maximum":4294967295}}},
+      "result": {"type":"object","required":["actionId","status"],"properties":{"actionId":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"detail":{"type":["object","null"],"properties":{"dispatched":{"type":"boolean"},"dispatchPath":{"type":["string","null"]},"fallbackReason":{"type":["string","null"]},"pid":{"type":"integer","minimum":0},"notExecuted":{"type":"boolean"},"partial":{"type":"boolean"},"pending":{"type":"boolean"},"code":{"type":"string"},"transport":{"type":"string"},"reason":{"type":"string"},"released":{"type":["boolean","null"]},"keyPublished":{"type":"boolean"}}}}}
+    },
+    {
+      "module": "inventory",
+      "type": "query",
+      "id": "inventory.wearable_slots",
+      "contractVersion": "1.1",
+      "description": "按指定穿戴容器读取角色、背包和穿戴区。容器内分区独立，未知槽位不能当作空槽，符文取下后按实际落点核验。",
+      "params": {"type":"object","additionalProperties":false,"required":["container"],"properties":{"container":{"type":"string","enum":["main","avatar","pet","talisman","jade"]}}},
+      "result": {"type":"object","required":["value","scope","complete"],"properties":{"value":{"type":"object","required":["characterId","container","inventory"],"properties":{"characterId":{"type":"integer","minimum":1,"maximum":4294967295},"container":{"type":"string","enum":["main","avatar","pet","talisman","jade"]},"inventory":{"type":"object","properties":{"slots":{"type":"array","items":{"type":"object"}},"worn":{"type":"array","items":{"type":"object"}},"talismans":{"type":"array","items":{"type":"object"}},"runes":{"type":"array","items":{"type":"object"}},"sockets":{"type":"array","items":{"type":"object"}}}}}},"scope":{"type":"object"},"complete":{"type":"boolean"}}}
+    }
+  ]
+}
