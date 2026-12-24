@@ -55,11 +55,17 @@ impl HudButton {
             && read(control + 0xc0) == Some([1, 1])
             && read(owner + 8).is_some_and(|bytes| u32::from_le_bytes(bytes) > 1);
         unsafe { release(owner) };
-        usable.then_some(Self { hud, control, owner })
+        usable.then_some(Self {
+            hud,
+            control,
+            owner,
+        })
     }
 
     pub(crate) fn dispatch(self) -> DriverResult<ActionOutcome> {
-        let base = binding().filter(|_| Self::active() == Some(self)).ok_or_else(stale)?;
+        let base = binding()
+            .filter(|_| Self::active() == Some(self))
+            .ok_or_else(stale)?;
         let controller: unsafe extern "system" fn() -> usize =
             unsafe { std::mem::transmute(base + 0x4BB_0780) };
         let toggle: unsafe extern "system" fn(usize) =
@@ -203,7 +209,11 @@ pub(crate) fn menu_id(epoch: u64) -> String {
     format!("s9a5:game_menu:{epoch}")
 }
 
-pub(crate) fn tree(epoch: u64, parent: Option<&str>, destination: Destination) -> DriverResult<Vec<UiNode>> {
+pub(crate) fn tree(
+    epoch: u64,
+    parent: Option<&str>,
+    destination: Destination,
+) -> DriverResult<Vec<UiNode>> {
     let (control, label) = match destination {
         Destination::CharacterSelect => ("Character_button", "选择角色"),
         Destination::Town => ("Town_button", "返回城镇"),

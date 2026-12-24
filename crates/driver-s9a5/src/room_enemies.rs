@@ -94,34 +94,54 @@ struct Registry {
 
 // 423E66 and 424264 select these passive templates. The +230 getter
 // used by 423AE9 is separate from the owner's action state.
-pub(crate) fn skill_objects(templates: &[u32],
-    base: usize, binding: Binding, actor: (usize, usize),
+pub(crate) fn skill_objects(
+    templates: &[u32],
+    base: usize,
+    binding: Binding,
+    actor: (usize, usize),
     position: fn(usize, (usize, usize)) -> Option<serde_json::Value>,
 ) -> Option<Vec<serde_json::Value>> {
     let current = registry(base, binding)?;
-    if current.actor != actor || !supported()
+    if current.actor != actor
+        || !supported()
         || read(base + TEMPLATE_GETTER)? != *b"\x8b\x81\x38\x2c\x00\x00\xc3"
         || read(base + 0x505ef30)? != *b"\x8b\x81\x58\x2b\x00\x00\xc3"
         || read(base + 0x505efe0)? != *b"\x48\x8b\x81\xc0\x23\x00\x00"
         || read(base + 0x505eff3)? != *b"\x48\x8b\x89\xc8\x23\x00\x00"
-    { return None; }
+    {
+        return None;
+    }
     let mut objects = Vec::new();
     for row in (current.begin..current.end).step_by(ROW_SIZE) {
         let control = usize::from_le_bytes(read(row + 8)?);
-        if control == 0 || word(control.checked_add(8)?)? == 0 { continue; }
+        if control == 0 || word(control.checked_add(8)?)? == 0 {
+            continue;
+        }
         let object = pointer(row + 0x10)?.checked_sub(0x30)?;
-        if word(object.checked_add(0x1f4)?)? == PLAYER_TYPE && object != actor.0 { return None; }
+        if word(object.checked_add(0x1f4)?)? == PLAYER_TYPE && object != actor.0 {
+            return None;
+        }
         let table = pointer(object)?;
-        if pointer(table + 0x100)? != base + TEMPLATE_GETTER { continue; }
+        if pointer(table + 0x100)? != base + TEMPLATE_GETTER {
+            continue;
+        }
         let template = word(object + 0x2c38)?;
-        if !templates.contains(&template) { continue; }
-        if pointer(object + 0x230)? != current.stage || pointer(pointer(object + 0x38)? + 8)? != control
-            || pointer(table + 0x110)? != base + UID_GETTER || pointer(table + 0x230)? != base + 0x505ef30
+        if !templates.contains(&template) {
+            continue;
+        }
+        if pointer(object + 0x230)? != current.stage
+            || pointer(pointer(object + 0x38)? + 8)? != control
+            || pointer(table + 0x110)? != base + UID_GETTER
+            || pointer(table + 0x230)? != base + 0x505ef30
             || pointer(table + 0x800)? != base + 0x505efe0
-        { return None; }
-        let owned = pointer(object + 0x23c0) == Some(actor.1) && pointer(object + 0x23c8) == Some(actor.0 + 0x30);
+        {
+            return None;
+        }
+        let owned = pointer(object + 0x23c0) == Some(actor.1)
+            && pointer(object + 0x23c8) == Some(actor.0 + 0x30);
         let source = owned.then(|| word(actor.0 + 0x1fc)).flatten();
-        let (_, animation, frame, count) = crate::town_appearance::animation(base, object, table).unwrap_or_default();
+        let (_, animation, frame, count) =
+            crate::town_appearance::animation(base, object, table).unwrap_or_default();
         let coords = position(base, (object, control));
         objects.push(serde_json::json!({"template":template,"uid":word(object + 0x1fc)?,"state":word(object + 0x2b58)?,
             "owner":source,"owned":owned,"position":coords,"animation":animation,"frame":frame,"frameCount":count}));
@@ -199,17 +219,30 @@ fn blocks_room_clear(flag: [u8; 1]) -> Option<bool> {
 }
 
 /// Read the live-entity table on the game window thread.
-pub(crate) fn sample(base: usize, binding: Binding, include_scripted: bool) -> Option<CombatSample> {
+pub(crate) fn sample(
+    base: usize,
+    binding: Binding,
+    include_scripted: bool,
+) -> Option<CombatSample> {
     sample_stage(base, binding, include_scripted, &mut "")
 }
 
-pub(crate) fn training_sample(base: usize, binding: Binding, include_scripted: bool) -> DriverResult<CombatSample> {
+pub(crate) fn training_sample(
+    base: usize,
+    binding: Binding,
+    include_scripted: bool,
+) -> DriverResult<CombatSample> {
     let mut stage = "";
     sample_stage(base, binding, include_scripted, &mut stage)
         .ok_or_else(|| DriverError::new(stage, "Training room observation incomplete"))
 }
 
-fn sample_stage(base: usize, binding: Binding, include_scripted: bool, stage: &mut &'static str) -> Option<CombatSample> {
+fn sample_stage(
+    base: usize,
+    binding: Binding,
+    include_scripted: bool,
+    stage: &mut &'static str,
+) -> Option<CombatSample> {
     *stage = "training_layout_unavailable";
     if !layout_matches(base) {
         return None;
@@ -281,24 +314,28 @@ fn sample_stage(base: usize, binding: Binding, include_scripted: bool, stage: &m
         if scripted {
             scripted_rows += 1;
             if uid != 0 {
-                scripted_enemies.entry(uid).and_modify(|entry| *entry = None).or_insert_with(|| {
-                    let (hp, status) = health(object)?;
-                    let template_id = if pointer(table + 0x100) == Some(base + TEMPLATE_GETTER)
-                        && read(base + TEMPLATE_GETTER) == Some(*b"\x8b\x81\x38\x2c\x00\x00\xc3")
-                    {
-                        word(object + 0x2c38).filter(|&id| id != 0)
-                    } else {
-                        None
-                    };
-                    Some(Enemy {
-                        object,
-                        uid,
-                        template_id,
-                        position: world::object_position(base, object),
-                        status,
-                        hp,
-                    })
-                });
+                scripted_enemies
+                    .entry(uid)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert_with(|| {
+                        let (hp, status) = health(object)?;
+                        let template_id = if pointer(table + 0x100) == Some(base + TEMPLATE_GETTER)
+                            && read(base + TEMPLATE_GETTER)
+                                == Some(*b"\x8b\x81\x38\x2c\x00\x00\xc3")
+                        {
+                            word(object + 0x2c38).filter(|&id| id != 0)
+                        } else {
+                            None
+                        };
+                        Some(Enemy {
+                            object,
+                            uid,
+                            template_id,
+                            position: world::object_position(base, object),
+                            status,
+                            hp,
+                        })
+                    });
             }
             continue;
         }
@@ -326,7 +363,9 @@ fn sample_stage(base: usize, binding: Binding, include_scripted: bool, stage: &m
         player_position,
         player_alive,
         player_hp,
-        revival_window: (!player_alive).then(|| revival_window::sample(base)).flatten(),
+        revival_window: (!player_alive)
+            .then(|| revival_window::sample(base))
+            .flatten(),
         player_object: player,
         player_owner,
         single_player,

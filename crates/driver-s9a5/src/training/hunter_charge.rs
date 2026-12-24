@@ -1,6 +1,6 @@
 //! S9A5 native charge effects on the training thread. Skills 100 and 132 have different owners.
 use super::{pointer, read, word};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 pub(super) fn sample(base: usize, actor: (usize, usize)) -> Option<Value> {
     if read(base + 0x37d02f)? != *b"\x88\x86\x91\x03\x00\x00"
@@ -79,16 +79,8 @@ fn charges(skill: usize) -> Option<Value> {
 }
 
 fn fields(bytes: [u8; 32], id: u32) -> Option<Value> {
-    let [
-        current,
-        capacity,
-        interval,
-        clock,
-        start,
-        speed,
-        carry,
-        source,
-    ] = std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()));
+    let [current, capacity, interval, clock, start, speed, carry, source] =
+        std::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()));
     let rate = f32::from_bits(speed);
     // 1A54AD7 initializes the optional cooldown link to -1. Only Hunter sets it explicitly.
     if (source != id && !(id == 132 && source == u32::MAX))

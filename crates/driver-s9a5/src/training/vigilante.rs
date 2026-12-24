@@ -1,8 +1,8 @@
 //! S9A5 training-only readback. Changeling (107) owns the actual form and gauge.
-#[path = "appearance.rs"]
-mod appearance;
 #[path = "actor_stats.rs"]
 mod actor_stats;
+#[path = "appearance.rs"]
+mod appearance;
 
 use super::{hunter, pointer, read};
 use serde_json::{json, Value};
@@ -12,7 +12,9 @@ pub(crate) fn held_hp(base: usize, actor: (usize, usize)) -> Option<dnf_native::
 }
 
 pub(crate) fn air_before(base: usize, actor: (usize, usize)) -> Option<([f32; 2], Option<bool>)> {
-    if crate::world::held_action_state(base, actor)? != 6 { return None; }
+    if crate::world::held_action_state(base, actor)? != 6 {
+        return None;
+    }
     let air = hunter::movement::air_before(base, actor)?;
     let spent = jump_spent(base, actor).and_then(|value| value.as_bool());
     Some((air, spent))
@@ -64,22 +66,25 @@ fn gauge_hud(base: usize, skill: usize) -> Option<Value> {
     if read(base + 0x436656)? != *b"\x48\x8d\x8e\x48\x03\x00\x00"
         || read(base + 0x436931)? != *b"\x48\x89\x8e\x88\x03\x00\x00"
         || read(base + 0x4334e7)? != *b"\x48\x8b\x8f\x98\x03\x00\x00"
-        || read(base + 0x6336ef7)? != *b"\x48\x89\x8b\xc4\x00\x00\x00" { return None; }
+        || read(base + 0x6336ef7)? != *b"\x48\x89\x8b\xc4\x00\x00\x00"
+    {
+        return None;
+    }
     let root = hud_control(base, skill.checked_add(0x2e8)?, 0)?;
     let background = hud_control(base, skill.checked_add(0x348)?, 1);
     let number = hud_control(base, skill.checked_add(0x388)?, 5);
     let full = hud_control(base, skill.checked_add(0x398)?, 6);
-    let controls: [Option<Value>; 3] = std::array::from_fn(|i| {
-        hud_control(base, skill.checked_add(0x358 + i * 16)?, i + 2)
-    });
-    Some(json!({"root":root,"controls":controls,"background":background,"number":number,"full":full}))
+    let controls: [Option<Value>; 3] =
+        std::array::from_fn(|i| hud_control(base, skill.checked_add(0x358 + i * 16)?, i + 2));
+    Some(
+        json!({"root":root,"controls":controls,"background":background,"number":number,"full":full}),
+    )
 }
 
 fn hud_rect(control: usize) -> Option<Value> {
     let bytes = read::<16>(control.checked_add(0xc4)?)?;
-    let [x, y, width, height] = std::array::from_fn(|i| {
-        i32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
-    });
+    let [x, y, width, height] =
+        std::array::from_fn(|i| i32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
     Some(json!({"x":x,"y":y,"width":width,"height":height}))
 }
 
@@ -87,10 +92,19 @@ fn hud_rect(control: usize) -> Option<Value> {
 fn number_size(base: usize, control: usize) -> Option<i32> {
     if read(base + 0x6340ae0)? != *b"\x48\x8b\x91\xd0\x05\x00\x00\x48\x8b\x05\xf2\x52\x25\x07"
         || read(base + 0x433616)? != *b"\xff\x92\x00\x01\x00\x00\xbb\x0b\x00\x00\x00\x2b\xd8"
-        || read(base + 0x24c850)? != *b"\x8b\x41\x4c\xc3" { return None; }
+        || read(base + 0x24c850)? != *b"\x8b\x41\x4c\xc3"
+    {
+        return None;
+    }
     let custom = usize::from_le_bytes(read(control.checked_add(0x5d0)?)?);
-    let font = if custom == 0 { pointer(base + 0xd595de0)? } else { custom };
-    if pointer(pointer(font)?.checked_add(0x100)?)? != base + 0x24c850 { return None; }
+    let font = if custom == 0 {
+        pointer(base + 0xd595de0)?
+    } else {
+        custom
+    };
+    if pointer(pointer(font)?.checked_add(0x100)?)? != base + 0x24c850 {
+        return None;
+    }
     Some(i32::from_le_bytes(read(font.checked_add(0x4c)?)?))
 }
 
@@ -104,9 +118,12 @@ fn hud_control(base: usize, slot: usize, id: usize) -> Option<Value> {
     if object < 0x10000 || owner < 0x10000 || read::<4>(owner.checked_add(8)?)? == [0; 4] {
         return None;
     }
-    let [flag @ 0..=1] = read(object.checked_add(0xc0)?)? else { return None };
+    let [flag @ 0..=1] = read(object.checked_add(0xc0)?)? else {
+        return None;
+    };
     let mut row = json!({"bound":true,"visible":flag == 1,"rect":hud_rect(object)});
-    if id == 5 && pointer(object)? == base + 0x9b46368
+    if id == 5
+        && pointer(object)? == base + 0x9b46368
         && read(base + 0x6340943)? == *b"\x48\x8d\x93\x40\x06\x00\x00"
     {
         row["text"] = json!(super::hud_text(object.checked_add(0x640)?));
@@ -130,8 +147,13 @@ fn vigilante_gauge_hud_separates_visible_control_and_expired_reference() {
     control[0x5f0 / 4] = 1000;
     control[0x608 / 4] = 740;
     std::hint::black_box((&control, &owner));
-    assert_eq!(sample(), Some(json!({"bound":true,"visible":true,"capacity":1000,"current":740,
-        "rect":{"x":77,"y":510,"width":127,"height":6}})));
+    assert_eq!(
+        sample(),
+        Some(
+            json!({"bound":true,"visible":true,"capacity":1000,"current":740,
+        "rect":{"x":77,"y":510,"width":127,"height":6}})
+        )
+    );
     control[0xc0 / 4] = 0;
     std::hint::black_box(&control);
     assert_eq!(sample().unwrap()["visible"], false);
@@ -156,7 +178,9 @@ fn jump_spent(base: usize, actor: (usize, usize)) -> Option<Value> {
         return None;
     }
     hunter::with_skill(base, actor, (158, 130), 0x8083080, |skill| {
-        let [used @ 0..=1] = read(skill.checked_add(0x2d0)?)? else { return None };
+        let [used @ 0..=1] = read(skill.checked_add(0x2d0)?)? else {
+            return None;
+        };
         Some(Value::Bool(used != 0))
     })
 }
@@ -166,12 +190,15 @@ fn jump_spent(base: usize, actor: (usize, usize)) -> Option<Value> {
 pub(super) fn shortcut_icons(base: usize, actor: (usize, usize)) -> Option<Value> {
     if read(base + 0x4af5ab9)? != *b"\xe8\x42\xfd\x86\x00"
         || read(base + 0x4af5acc)? != *b"\x40\x0f\x94\xc5"
-        || read(base + 0x5365997)? != *b"\xe8\xb4\xf6\xff\xff\x88\x86\xb9\x1b\x00\x00\xff\x86\xbc\x1b\x00\x00"
+        || read(base + 0x5365997)?
+            != *b"\xe8\xb4\xf6\xff\xff\x88\x86\xb9\x1b\x00\x00\xff\x86\xbc\x1b\x00\x00"
         || read(base + 0x5365a22)? != *b"\x0f\xb6\x86\xb9\x1b\x00\x00"
         || read(base + 0x536508e)? != *b"\x83\xb9\x00\x1b\x00\x00\x00\x0f\x95\xc3"
         || read(base + 0x5365173)? != *b"\x45\x0f\xb6\x8e\x38\x1d\x00\x00"
         || read(base + 0x536ae30)? != *b"\x88\x91\x39\x1d\x00\x00\xc3"
-    { return None; }
+    {
+        return None;
+    }
     let first = crate::skill_bar::training_skills(base, actor)?;
     let cooldowns = super::cooldown::sample(base, actor);
     let mut rows = Vec::new();
@@ -179,7 +206,9 @@ pub(super) fn shortcut_icons(base: usize, actor: (usize, usize)) -> Option<Value
         let Some((id, skill)) = entry else { continue };
         let ms = cooldowns.as_ref().and_then(|data| {
             let row = data["slots"].as_array()?.get(rows.len())?;
-            (row["skillId"] == id && row["slot"] == slot).then(|| row["cooldownMs"].as_u64()).flatten()
+            (row["skillId"] == id && row["slot"] == slot)
+                .then(|| row["cooldownMs"].as_u64())
+                .flatten()
         });
         rows.push(dnf_native::training_icons::row(
             slot,
@@ -196,7 +225,9 @@ pub(super) fn shortcut_icons(base: usize, actor: (usize, usize)) -> Option<Value
             || pointer(table.checked_add(0x1210)?)? != base + 0x50cc210
             || read(base + 0x50d09d7)? != *b"\xff\x90\x10\x12\x00\x00\x8b\x40\x08"
             || read(base + 0x50cc210)? != *b"\x48\x8d\x81\xe8\x3d\x00\x00\xc3"
-        { return None; }
+        {
+            return None;
+        }
         u32::try_from(i32::from_le_bytes(read(actor.0.checked_add(0x3df0)?)?)).ok()
     };
     let mut result = changeling(base, actor).unwrap_or_else(|| values(0, 0, -1));
@@ -225,15 +256,20 @@ pub(super) fn sample(base: usize, actor: (usize, usize)) -> Option<Value> {
     let fields = crate::skill_bar::training_fields(base, actor, tp_ids.chain(passives), &icons);
     view["expandedColor"] = json!(fields.as_ref().map(|(_, colors)| colors));
     let mut ranks = fields.map(|(levels, _)| levels);
-    view["expanded"] = json!(icons.into_iter().map(|id| {
-        (id, ranks.as_mut().and_then(|all| all.remove(&id)).flatten())
-    }).collect::<std::collections::BTreeMap<_, _>>());
+    view["expanded"] = json!(icons
+        .into_iter()
+        .map(|id| { (id, ranks.as_mut().and_then(|all| all.remove(&id)).flatten()) })
+        .collect::<std::collections::BTreeMap<_, _>>());
     view["passiveRanks"] = json!(ranks.as_mut().map(|all| {
-        passives.into_iter().map(|id| (id, all.remove(&id).flatten())).collect::<std::collections::BTreeMap<_, _>>()
+        passives
+            .into_iter()
+            .map(|id| (id, all.remove(&id).flatten()))
+            .collect::<std::collections::BTreeMap<_, _>>()
     }));
     view["tpRanks"] = json!(ranks);
     view["awakening"] = hunter::awakening(base, actor.0).unwrap_or(Value::Null);
-    view["movement"] = hunter::movement::sample(base, actor, pointer(actor.0)?, true).unwrap_or(Value::Null);
+    view["movement"] =
+        hunter::movement::sample(base, actor, pointer(actor.0)?, true).unwrap_or(Value::Null);
     (hunter::career(base, actor)? == (16, 4)).then_some(view)
 }
 

@@ -1,6 +1,6 @@
 //! S9A5 primary cooldown readback on the training panel thread.
 use crate::{native::read, skill_bar};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 const CLOCKS: usize = 0xda3_3260;
 const SKILL_CLOCK: usize = 0xced_8550;
@@ -20,7 +20,9 @@ fn timer(base: usize, address: usize) -> Option<(i32, i32)> {
     } else if flags & 4 != 0 {
         word(address + 0x14)?
     } else {
-        let index = usize::try_from(word(address + 8)?).ok().filter(|&i| i < 16)?;
+        let index = usize::try_from(word(address + 8)?)
+            .ok()
+            .filter(|&i| i < 16)?;
         word(base + CLOCKS + index * 4)?.wrapping_add(bias)
     };
     Some((bias, elapsed))
@@ -59,7 +61,12 @@ fn remaining(data: &[u8; COOLDOWN_BYTES], now: i32) -> Option<u32> {
         }
         scaled as i32
     };
-    Some(field(0x1b24).wrapping_sub(elapsed).wrapping_sub(field(0x1b38)).max(0) as u32)
+    Some(
+        field(0x1b24)
+            .wrapping_sub(elapsed)
+            .wrapping_sub(field(0x1b38))
+            .max(0) as u32,
+    )
 }
 
 pub(super) fn sample(base: usize, actor: (usize, usize)) -> Option<Value> {
@@ -74,7 +81,9 @@ pub(super) fn sample(base: usize, actor: (usize, usize)) -> Option<Value> {
     let clock = timer(base, base + SKILL_CLOCK)?;
     let mut slots = Vec::new();
     for (slot, entry) in first.1.iter().enumerate() {
-        let Some(&(id, skill)) = entry.as_ref() else { continue };
+        let Some(&(id, skill)) = entry.as_ref() else {
+            continue;
+        };
         let sample = || remaining(&read(skill + 0x1b20)?, clock.1);
         let ms = sample().filter(|&value| sample() == Some(value));
         slots.push(json!({"slot":slot, "skillId":id, "cooldownMs":ms}));

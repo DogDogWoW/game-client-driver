@@ -55,7 +55,9 @@ pub(crate) fn animation(
         overlay.checked_add(0x80)?
     };
     let ani = ptr(slot)?;
-    if ani == 0 { return None; }
+    if ani == 0 {
+        return None;
+    }
     let name = animation_name(ani.checked_add(0x418)?);
     let frame = i32::from_le_bytes(read(ani.checked_add(0x3a0)?)?);
     let count = frame_count(base, ani);

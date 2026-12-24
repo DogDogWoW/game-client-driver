@@ -189,7 +189,11 @@ impl ClientLog {
         if self.room_death(dungeon, map, uid) {
             return Some(true);
         }
-        self.state.death_reports.results.get(&u16::try_from(uid).ok()?).copied()
+        self.state
+            .death_reports
+            .results
+            .get(&u16::try_from(uid).ok()?)
+            .copied()
     }
 
     pub(crate) fn begin_room_death_batch(&mut self) {
@@ -200,7 +204,7 @@ impl ClientLog {
             && reports.starts_without_reply == 0
             && reports.awaiting_send.is_empty()
             && reports.awaiting_ack.is_empty())
-            .then(DeathBatch::default);
+        .then(DeathBatch::default);
     }
 
     pub(crate) fn room_death_batch_confirmed(
@@ -210,11 +214,16 @@ impl ClientLog {
         killed: &BTreeSet<u32>,
     ) -> bool {
         self.room_progress() == Some((dungeon, visit, false))
-            && self.state.death_reports.batch.as_ref().is_some_and(|batch| {
-                batch.started == *killed
-                    && batch.acknowledged == killed.len()
-                    && batch.sent < batch.acknowledged
-            })
+            && self
+                .state
+                .death_reports
+                .batch
+                .as_ref()
+                .is_some_and(|batch| {
+                    batch.started == *killed
+                        && batch.acknowledged == killed.len()
+                        && batch.sent < batch.acknowledged
+                })
     }
 
     pub(crate) fn room_settlement_marker(&self) -> Option<u64> {
@@ -349,7 +358,9 @@ impl LogState {
             self.control_epoch += 1;
         }
         match message {
-            "[ETC] Open IRDPopupWindow Type : 2284" if self.main_game || self.character_select_entered => {
+            "[ETC] Open IRDPopupWindow Type : 2284"
+                if self.main_game || self.character_select_entered =>
+            {
                 self.game_menu_epoch += 1;
                 self.game_menu_open = true;
                 return;
@@ -384,17 +395,17 @@ impl LogState {
         const SELECT_DUNGEON: &str = "[MODULE_TYPE_SELECT_DUNGEON(2)]";
         const SELECT_CHARACTER: &str = "[MODULE_TYPE_SELECT_CHARACTER(0)]";
         const TOWN: &str = "[MODULE_TYPE_TOWN(1)]";
-        let transition = message.strip_prefix("[ETC] change module : ")
+        let transition = message
+            .strip_prefix("[ETC] change module : ")
             .and_then(|change| change.rsplit_once(" -> "));
-        let next_module = transition.map(|(_, next)| next)
-            .or_else(|| {
-                // The independent module-completion log survives some missing transition lines.
-                (!self.main_game
-                    && !self.loading
-                    && message.starts_with("[ETC] VMem:[")
-                    && message.ends_with(" Module:[1]->[MODULE_TYPE_SELECT_DUNGEON(2)]"))
-                .then_some(SELECT_DUNGEON)
-            });
+        let next_module = transition.map(|(_, next)| next).or_else(|| {
+            // The independent module-completion log survives some missing transition lines.
+            (!self.main_game
+                && !self.loading
+                && message.starts_with("[ETC] VMem:[")
+                && message.ends_with(" Module:[1]->[MODULE_TYPE_SELECT_DUNGEON(2)]"))
+            .then_some(SELECT_DUNGEON)
+        });
         if message == "[ETC] CHANNEL INFORM>>>> CNSelectCharacterModule::onEnterModule() success" {
             self.control_epoch += 1;
             self.character_select_entered = true;
@@ -425,13 +436,26 @@ impl LogState {
                     }
                     // Carry only eligibility to recheck the live map. All old room identity,
                     // ACK, progress and popup state below still expire on each transition.
-                    SELECT_CHARACTER if self.training_return == TrainingReturn::Town
-                        && transition == Some((TOWN, SELECT_CHARACTER)) => TrainingReturn::SelectingCharacter,
+                    SELECT_CHARACTER
+                        if self.training_return == TrainingReturn::Town
+                            && transition == Some((TOWN, SELECT_CHARACTER)) =>
+                    {
+                        TrainingReturn::SelectingCharacter
+                    }
                     TOWN if self.training_return == TrainingReturn::SelectingCharacter
-                        && transition == Some((SELECT_CHARACTER, TOWN)) => TrainingReturn::ChangedCharacter,
-                    SELECT_DUNGEON if self.training_return == TrainingReturn::ChangedCharacter
-                        && transition == Some((TOWN, SELECT_DUNGEON)) => TrainingReturn::Loading,
-                    SELECT_DUNGEON if self.training_return == TrainingReturn::Town => TrainingReturn::Loading,
+                        && transition == Some((SELECT_CHARACTER, TOWN)) =>
+                    {
+                        TrainingReturn::ChangedCharacter
+                    }
+                    SELECT_DUNGEON
+                        if self.training_return == TrainingReturn::ChangedCharacter
+                            && transition == Some((TOWN, SELECT_DUNGEON)) =>
+                    {
+                        TrainingReturn::Loading
+                    }
+                    SELECT_DUNGEON if self.training_return == TrainingReturn::Town => {
+                        TrainingReturn::Loading
+                    }
                     _ => TrainingReturn::None,
                 };
                 self.loading = next == SELECT_DUNGEON;
@@ -667,7 +691,10 @@ impl LogState {
                     return false;
                 };
                 if start.is_none()
-                    && self.cinematic.as_ref().is_some_and(|movie| movie.id == id && movie.active)
+                    && self
+                        .cinematic
+                        .as_ref()
+                        .is_some_and(|movie| movie.id == id && movie.active)
                 {
                     return true;
                 }
@@ -878,7 +905,8 @@ mod tests {
     }
 
     fn log_message(log: &mut ClientLog, message: &str) {
-        log.state.record(&format!("[09:10:11.012][T123][L1] {message}"));
+        log.state
+            .record(&format!("[09:10:11.012][T123][L1] {message}"));
     }
 
     fn death_started(log: &mut ClientLog, uid: u16) {
@@ -942,7 +970,10 @@ mod tests {
         log_message(&mut log, DEATH_OK);
         death_started(&mut log, 44);
         log_message(&mut log, "[ETC] mapIndex : 8");
-        log_message(&mut log, "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok");
+        log_message(
+            &mut log,
+            "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok",
+        );
         assert_eq!(log.room_death_confirmation(7, 8, 1, 42), None);
         assert_eq!(log.room_death_confirmation(7, 8, 2, 42), None);
         death_started(&mut log, 45);
@@ -1013,7 +1044,10 @@ mod tests {
         let mut log = room_log();
         death_started(&mut log, 41);
         log_message(&mut log, "[ETC] mapIndex : 8");
-        log_message(&mut log, "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok");
+        log_message(
+            &mut log,
+            "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok",
+        );
         log.begin_room_death_batch();
         death_started(&mut log, 42);
         log_message(&mut log, DEATH_OK);
@@ -1025,7 +1059,10 @@ mod tests {
         log_message(&mut log, DEATH_OK);
         assert!(log.room_death_batch_confirmed(7, 1, &killed));
         log_message(&mut log, "[ETC] Send Move Map Packet : 8");
-        log_message(&mut log, "[NET][TCP][RECV] [CMD RECV] 45 (Size : 5) Result : Error ErrCode : 18");
+        log_message(
+            &mut log,
+            "[NET][TCP][RECV] [CMD RECV] 45 (Size : 5) Result : Error ErrCode : 18",
+        );
         assert!(!log.room_death_batch_confirmed(7, 1, &killed));
     }
 
@@ -1061,7 +1098,10 @@ mod tests {
         log_message(&mut log, SETTLEMENT_SENT);
         assert!(log.room_settlement_marker().is_none());
         log_message(&mut log, "[ETC] mapIndex : 9");
-        log_message(&mut log, "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok");
+        log_message(
+            &mut log,
+            "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok",
+        );
         assert!(log.room_settlement_marker().is_none());
 
         log_message(&mut log, SETTLEMENT_SENT);
@@ -1073,7 +1113,10 @@ mod tests {
         assert!(!log.room_settled_after(8, 2, 0));
 
         log_message(&mut log, "[ETC] mapIndex : 10");
-        log_message(&mut log, "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok");
+        log_message(
+            &mut log,
+            "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok",
+        );
         assert!(!log.room_settled_after(7, 3, 0));
     }
 
@@ -1210,9 +1253,12 @@ mod tests {
 
     #[test]
     fn dungeon_entry_training_repeat_rechecks_native_map_after_dropped_records() {
-        const TOWN: &str = "[ETC] change module : [MODULE_TYPE_MAIN_GAME(3)] -> [MODULE_TYPE_TOWN(1)]";
-        const SELECT: &str = "[ETC] change module : [MODULE_TYPE_TOWN(1)] -> [MODULE_TYPE_SELECT_DUNGEON(2)]";
-        const MAIN: &str = "[ETC] change module : [MODULE_TYPE_SELECT_DUNGEON(2)] -> [MODULE_TYPE_MAIN_GAME(3)]";
+        const TOWN: &str =
+            "[ETC] change module : [MODULE_TYPE_MAIN_GAME(3)] -> [MODULE_TYPE_TOWN(1)]";
+        const SELECT: &str =
+            "[ETC] change module : [MODULE_TYPE_TOWN(1)] -> [MODULE_TYPE_SELECT_DUNGEON(2)]";
+        const MAIN: &str =
+            "[ETC] change module : [MODULE_TYPE_SELECT_DUNGEON(2)] -> [MODULE_TYPE_MAIN_GAME(3)]";
         const PANEL: &str = "[ETC] Open IRDPopupWindow Type : 361";
         const ACK: &str = "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok";
         const END: &str = "[ETC] GAME CHANGE MODULE END";
@@ -1280,7 +1326,10 @@ mod tests {
             assert!(log.needs_training_map());
             log.confirm_training_map(map);
             log.confirm_training_map(36250);
-            assert_eq!(log.room_progress(), (map == 36250).then_some((5000, 2, false)));
+            assert_eq!(
+                log.room_progress(),
+                (map == 36250).then_some((5000, 2, false))
+            );
         }
     }
 
@@ -1293,7 +1342,8 @@ mod tests {
             (36250, 5000, false, None),
         ] {
             let mut state = LogState::default();
-            let mut emit = |message: &str| state.record(&format!("[00:10:57.714][T39660][L1] {message}\n"));
+            let mut emit =
+                |message: &str| state.record(&format!("[00:10:57.714][T39660][L1] {message}\n"));
             emit("[ETC]  - dungeonIndex : 5000");
             emit("[ETC] change module : [MODULE_TYPE_TOWN(1)] -> [MODULE_TYPE_SELECT_DUNGEON(2)]");
             emit("[ETC] GAME CHANGE MODULE END");
@@ -1347,17 +1397,31 @@ mod tests {
             ..LogState::default()
         };
         state.seen_deaths.insert((7, 8, 42));
-        let send = "[09:10:11.012][T123][L1] [ETC] Send Move Map Packet : Map Pos (2, 0), Direction (1)";
+        let send =
+            "[09:10:11.012][T123][L1] [ETC] Send Move Map Packet : Map Pos (2, 0), Direction (1)";
         state.record(send);
         assert!(state.room_loading);
-        state.record("[09:10:11.012][T123][L1] [NET][TCP][RECV] [CMD RECV] 45 (Size : 2) Result : Fail");
-        assert_eq!((state.room_visit, state.room_loading, state.room_move_failures), (1, false, 1));
+        state.record(
+            "[09:10:11.012][T123][L1] [NET][TCP][RECV] [CMD RECV] 45 (Size : 2) Result : Fail",
+        );
+        assert_eq!(
+            (
+                state.room_visit,
+                state.room_loading,
+                state.room_move_failures
+            ),
+            (1, false, 1)
+        );
         assert!(state.seen_deaths.contains(&(7, 8, 42)));
         state.record(send);
-        state.record("[09:10:11.012][T123][L1] [NET][TCP][RECV] [CMD RECV] 45 (Size : 1) Result : Ok");
+        state.record(
+            "[09:10:11.012][T123][L1] [NET][TCP][RECV] [CMD RECV] 45 (Size : 1) Result : Ok",
+        );
         state.record("[09:10:11.012][T123][L1] [ETC] mapIndex : 8");
         assert_eq!((state.room_visit, state.room_loading), (1, true));
-        state.record("[09:10:11.012][T123][L1] [NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok");
+        state.record(
+            "[09:10:11.012][T123][L1] [NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok",
+        );
         assert_eq!((state.room_visit, state.room_loading), (2, false));
         assert!(state.seen_deaths.is_empty());
     }
@@ -1384,8 +1448,10 @@ mod tests {
         log.state.main_game = false;
         log.state.dungeon_entry = None;
         const SELECT_SUMMARY: &str = "[ETC] VMem:[3577 MB]+[78 MB], Obj:[112] Ani:[2673], Timer:[53005], Apd:[5], Ctrl:[13034] Sdr:[194] Module:[1]->[MODULE_TYPE_SELECT_DUNGEON(2)]";
-        const PRIMARY_SELECT: &str = "[ETC] change module : [MODULE_TYPE_TOWN(1)] -> [MODULE_TYPE_SELECT_DUNGEON(2)]";
-        const MAIN: &str = "[ETC] change module : [MODULE_TYPE_SELECT_DUNGEON(2)] -> [MODULE_TYPE_MAIN_GAME(3)]";
+        const PRIMARY_SELECT: &str =
+            "[ETC] change module : [MODULE_TYPE_TOWN(1)] -> [MODULE_TYPE_SELECT_DUNGEON(2)]";
+        const MAIN: &str =
+            "[ETC] change module : [MODULE_TYPE_SELECT_DUNGEON(2)] -> [MODULE_TYPE_MAIN_GAME(3)]";
         const ENTER: &str = "[ETC] Enter Dungeon : Fixture [11]";
         const LOAD_OK: &str = "[NET][TCP][RECV] [CMD RECV] 37 (Size : 1) Result : Ok";
 

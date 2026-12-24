@@ -442,7 +442,8 @@ pub(crate) fn query(log: &mut ClientLog, binding: Binding) -> DriverResult<Value
     let run = log.dungeon_run().ok_or_else(unavailable)?;
     // The training scene has one cell and no room transfer gates. A missing
     // exit grid must not prevent a read-only sample of the training targets.
-    let (room, combat, gates) = if let Some((training::DUNGEON, visit, false)) = log.room_progress() {
+    let (room, combat, gates) = if let Some((training::DUNGEON, visit, false)) = log.room_progress()
+    {
         let combat = window_thread::call(move || {
             let base = native::image().ok_or_else(unavailable)?;
             if world::room_index(base, binding) != Some(training::MAP) {
@@ -1288,8 +1289,15 @@ fn toward_gate(player: &Position, gate: &Gate) -> (Direction, u32) {
 }
 
 fn check_room_cleared(combat: &CombatSample) -> DriverResult<()> {
-    if combat.enemies.iter().any(|enemy| enemy.status != EnemyStatus::Dead) {
-        return Err(DriverError::new("room_not_cleared", "The current room still has unconfirmed enemies"));
+    if combat
+        .enemies
+        .iter()
+        .any(|enemy| enemy.status != EnemyStatus::Dead)
+    {
+        return Err(DriverError::new(
+            "room_not_cleared",
+            "The current room still has unconfirmed enemies",
+        ));
     }
     Ok(())
 }

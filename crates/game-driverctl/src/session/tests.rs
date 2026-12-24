@@ -404,7 +404,8 @@ async fn biz_disabled_and_out_of_range_actions_stop_before_the_first_write() {
             for disabled in [true, false] {
                 let req = receive(&mut peer, "extension").await;
                 assert_eq!(req["params"]["name"], "dnf.contracts");
-                let mut doc: Value = serde_json::from_str(include_str!("fixtures/ui.json")).unwrap();
+                let mut doc: Value =
+                    serde_json::from_str(include_str!("fixtures/ui.json")).unwrap();
                 let reader = &mut doc["contracts"][0];
                 reader["implementation"] = json!("implemented");
                 reader["assembly"] = json!("bound");

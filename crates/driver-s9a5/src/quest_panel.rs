@@ -73,7 +73,10 @@ pub(crate) fn supported() -> bool {
 }
 
 fn not_loaded() -> DriverError {
-    DriverError::new("not_loaded", "The native S9A5 quest dialogue is unavailable")
+    DriverError::new(
+        "not_loaded",
+        "The native S9A5 quest dialogue is unavailable",
+    )
 }
 
 fn u32_at(address: usize) -> Option<u32> {

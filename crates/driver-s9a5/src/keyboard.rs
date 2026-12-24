@@ -76,7 +76,9 @@ impl RunTap {
     // The next native publish copies CURRENT to PREVIOUS. Repeated polls
     // before that copy must not advance the gesture or count a lead frame.
     fn prepare(&mut self, now: Instant, down: bool, free: bool) -> RunFrame {
-        *self.frame.get_or_insert_with(|| self.edges.advance(now, true, down, free, down, free))
+        *self
+            .frame
+            .get_or_insert_with(|| self.edges.advance(now, true, down, free, down, free))
     }
 }
 
@@ -140,7 +142,10 @@ impl Tap {
             .and_then(|c| c.run)
             .is_some_and(|run| !run.sustained());
         now >= self.deadline
-            || (!prelude && self.started.is_some_and(|start| now.duration_since(start) >= self.duration))
+            || (!prelude
+                && self
+                    .started
+                    .is_some_and(|start| now.duration_since(start) >= self.duration))
     }
 }
 
@@ -169,8 +174,10 @@ pub(crate) fn supported() -> bool {
 }
 
 pub(crate) fn supports_run_chord() -> bool {
-    binding().is_some_and(|base| read(base + PUBLISH + 0x3e)
-        == Some(*b"\x48\x8d\xb7\x15\x01\x00\x00\x48\x8d\x9f\x15\x02\x00\x00"))
+    binding().is_some_and(|base| {
+        read(base + PUBLISH + 0x3e)
+            == Some(*b"\x48\x8d\xb7\x15\x01\x00\x00\x48\x8d\x9f\x15\x02\x00\x00")
+    })
 }
 
 fn install(base: usize, keyboard: usize) -> Option<()> {
@@ -213,8 +220,12 @@ fn install(base: usize, keyboard: usize) -> Option<()> {
 }
 
 fn first_air_sample(tap: &Tap, base: usize) -> Option<([f32; 2], Option<bool>)> {
-    if tap.started.is_some() { return None; }
-    let (actor, None) = tap.held_actor? else { return None };
+    if tap.started.is_some() {
+        return None;
+    }
+    let (actor, None) = tap.held_actor? else {
+        return None;
+    };
     crate::training::air_before(base, actor)
 }
 
@@ -237,18 +248,24 @@ unsafe extern "system" fn poll(keyboard: usize) {
         tap.command_released = true;
         return;
     }
-    if let Some((second, run)) = tap.chord.as_mut()
+    if let Some((second, run)) = tap
+        .chord
+        .as_mut()
         .and_then(|c| Some((c.scan, c.run.as_mut()?)))
         .filter(|(_, run)| !run.sustained())
     {
-        let Some([current]) = read(keyboard + CURRENT + tap.scan) else { return };
+        let Some([current]) = read(keyboard + CURRENT + tap.scan) else {
+            return;
+        };
         let free = read(keyboard + 8).is_some_and(|[enabled]| enabled != 0)
             && read(keyboard + PHYSICAL + tap.scan) == Some([0])
             && read(keyboard + PHYSICAL + second) == Some([0])
             && read(keyboard + CURRENT + second) == Some([0]);
         let prior = *run;
         let frame = run.prepare(now, current != 0, free);
-        if matches!(frame, RunFrame::Wait | RunFrame::Up) { return; }
+        if matches!(frame, RunFrame::Wait | RunFrame::Up) {
+            return;
+        }
         if tap.command_frame && !command_input::set_pressed(publisher.base, tap.logical) {
             *run = prior;
             return;
@@ -265,15 +282,24 @@ unsafe extern "system" fn poll(keyboard: usize) {
         // The command path precedes scan publication. A failed poll must not
         // leave behind a sample for a later successful press.
         let before = first_air_sample(tap, publisher.base);
-        if !command_input::set_pressed(publisher.base, tap.logical) { return; }
-        if tap.started.is_none() { tap.actions.air_before = before; }
+        if !command_input::set_pressed(publisher.base, tap.logical) {
+            return;
+        }
+        if tap.started.is_none() {
+            tap.actions.air_before = before;
+        }
     }
     if let Some(chord) = &mut tap.chord {
-        chord.poll_ready = !chord.due() || !chord.command_frame
+        chord.poll_ready = !chord.due()
+            || !chord.command_frame
             || command_input::set_pressed(publisher.base, chord.logical);
         chord.command_published |= chord.due() && chord.command_frame && chord.poll_ready;
     }
-    if tap.command_frame || tap.chord.is_some_and(|c| c.command_frame && c.poll_ready && c.due()) {
+    if tap.command_frame
+        || tap
+            .chord
+            .is_some_and(|c| c.command_frame && c.poll_ready && c.due())
+    {
         tap.started.get_or_insert(now);
     }
 }
@@ -327,10 +353,18 @@ unsafe extern "system" fn publish(keyboard: usize) {
             released,
         }));
         *pending = None;
-    } else if let Some(run) = tap.chord.as_mut().and_then(|c| c.run.as_mut()).filter(|r| !r.sustained()) {
+    } else if let Some(run) = tap
+        .chord
+        .as_mut()
+        .and_then(|c| c.run.as_mut())
+        .filter(|r| !r.sustained())
+    {
         let frame = run.frame.take();
         if !read(keyboard + 8).is_some_and(|[enabled]| enabled != 0)
-            || read(keyboard + PHYSICAL + tap.scan) != Some([0]) { return; }
+            || read(keyboard + PHYSICAL + tap.scan) != Some([0])
+        {
+            return;
+        }
         match frame {
             Some(RunFrame::FirstDown | RunFrame::KeepFirstDown) => {
                 unsafe { (address as *mut u8).write(0x80) };
@@ -341,7 +375,9 @@ unsafe extern "system" fn publish(keyboard: usize) {
                 if read(address) == Some([0x80]) {
                     unsafe { (address as *mut u8).write(0) };
                 }
-                if read(address) == Some([0]) { run.edges.record_up(now); }
+                if read(address) == Some([0]) {
+                    run.edges.record_up(now);
+                }
             }
             _ => {}
         }
@@ -360,14 +396,22 @@ unsafe extern "system" fn publish(keyboard: usize) {
         }
         let start = *tap.started.get_or_insert(now);
         if let Some((actor, ordinary)) = tap.held_actor {
-            tap.actions.observe_guard_hp(now.saturating_duration_since(start), || {
-                if let Some(roster) = ordinary {
-                    if crate::training::ordinary_actor(publisher.base, roster)? != actor { return None; }
-                }
-                world::held_action_state(publisher.base, actor)
-            }, |state| crate::training::held_movement(publisher.base, actor, state),
-            |state| (state == 139).then(|| crate::training::held_guard(publisher.base, actor))?,
-            || crate::training::held_hp(publisher.base, actor));
+            tap.actions.observe_guard_hp(
+                now.saturating_duration_since(start),
+                || {
+                    if let Some(roster) = ordinary {
+                        if crate::training::ordinary_actor(publisher.base, roster)? != actor {
+                            return None;
+                        }
+                    }
+                    world::held_action_state(publisher.base, actor)
+                },
+                |state| crate::training::held_movement(publisher.base, actor, state),
+                |state| {
+                    (state == 139).then(|| crate::training::held_guard(publisher.base, actor))?
+                },
+                || crate::training::held_hp(publisher.base, actor),
+            );
         }
     }
 }
@@ -426,10 +470,16 @@ pub(crate) fn press_binding_chord(
     stop: Arc<AtomicBool>,
 ) -> DriverResult<ActionOutcome> {
     if run && !dnf_input::run_lead(&ids[0], lead_frames.into()) {
-        return Err(DriverError::new("invalid_input", "A run chord requires horizontal movement and a lead"));
+        return Err(DriverError::new(
+            "invalid_input",
+            "A run chord requires horizontal movement and a lead",
+        ));
     }
     if run && !supports_run_chord() {
-        return Err(DriverError::new("unsupported_build", "Native movement chords are unavailable"));
+        return Err(DriverError::new(
+            "unsupported_build",
+            "Native movement chords are unavailable",
+        ));
     }
     let duration = key_duration(duration_ms)?;
     let cell = world::sample(binding, "dungeon_loading")
@@ -612,7 +662,10 @@ fn press(
                 let (logical, scan, a) = bound(first)?;
                 let (other, other_scan, b) = bound(second)?;
                 if logical == other || scan == other_scan {
-                    return Err(DriverError::new("invalid_input", "Choose two distinct bound keys"));
+                    return Err(DriverError::new(
+                        "invalid_input",
+                        "Choose two distinct bound keys",
+                    ));
                 }
                 chord = Some(Chord {
                     logical: other as u32,
@@ -654,9 +707,12 @@ fn press(
             interrupted: false,
             logical: logical as u32,
             scan: scan.into(),
-            deadline: Instant::now() + if chord.is_some_and(|c| c.run.is_some()) {
-                RUN_PRELUDE_LIMIT
-            } else { duration + Duration::from_millis(700) },
+            deadline: Instant::now()
+                + if chord.is_some_and(|c| c.run.is_some()) {
+                    RUN_PRELUDE_LIMIT
+                } else {
+                    duration + Duration::from_millis(700)
+                },
             duration,
             started: None,
             scan_published: false,
@@ -737,7 +793,9 @@ fn receipt(
             detail["code"] = json!("OUTCOME_UNKNOWN");
             detail["reason"] = json!(if chord.run.is_some_and(|r| !r.sustained()) {
                 "run_gesture_incomplete"
-            } else { "lead_frames_timeout" });
+            } else {
+                "lead_frames_timeout"
+            });
         }
     } else if let Some(binding) = details {
         detail["binding"] = binding;
@@ -758,15 +816,24 @@ mod tests {
         let mut run = RunTap::default();
         let first = Instant::now();
         let at = |ms| first + Duration::from_millis(ms);
-        assert!(matches!(run.prepare(at(0), false, true), RunFrame::FirstDown));
-        assert!(matches!(run.prepare(at(65), true, true), RunFrame::FirstDown));
+        assert!(matches!(
+            run.prepare(at(0), false, true),
+            RunFrame::FirstDown
+        ));
+        assert!(matches!(
+            run.prepare(at(65), true, true),
+            RunFrame::FirstDown
+        ));
         run.frame.take();
         assert!(matches!(run.prepare(at(66), true, true), RunFrame::Up));
         run.edges.record_up(at(66));
         run.frame.take();
         assert!(matches!(run.prepare(at(161), true, true), RunFrame::Wait));
         run.frame.take();
-        assert!(matches!(run.prepare(at(162), false, true), RunFrame::Sustain));
+        assert!(matches!(
+            run.prepare(at(162), false, true),
+            RunFrame::Sustain
+        ));
         assert!(run.sustained());
     }
 

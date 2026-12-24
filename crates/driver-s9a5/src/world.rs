@@ -85,7 +85,8 @@ pub(crate) fn sample(binding: Binding, scene: &'static str) -> Option<WorldSampl
             cell: (scene == "dungeon_loading")
                 .then(|| dungeon_cell(base, binding))
                 .flatten(),
-            town_appearance: actor.filter(|_| scene == "town")
+            town_appearance: actor
+                .filter(|_| scene == "town")
                 .and_then(|actor| crate::town_appearance::sample(base, actor))
                 .filter(|_| binding.scene() == Some("town")),
             combat_action_state: actor
@@ -144,9 +145,12 @@ pub(crate) fn player_actor(base: usize) -> Option<(usize, usize)> {
         (PLAYER_JOB_METHOD, PLAYER_JOB_GETTER),
         (PLAYER_OFFHAND_METHOD, PLAYER_OFFHAND_CHECK),
     ];
-    layout.iter().all(|&(method, target)| {
-        vtable.checked_add(method).and_then(pointer) == Some(base + target)
-    }).then_some((actor, owner))
+    layout
+        .iter()
+        .all(|&(method, target)| {
+            vtable.checked_add(method).and_then(pointer) == Some(base + target)
+        })
+        .then_some((actor, owner))
 }
 
 pub(crate) fn object_position(base: usize, object: usize) -> Option<Position> {
@@ -193,9 +197,18 @@ pub(crate) fn room_index(base: usize, binding: Binding) -> Option<u32> {
 pub(crate) fn dungeon_cell(base: usize, binding: Binding) -> Option<DungeonCell> {
     let maze = maze(base, binding)?;
     let slot = (maze.y * maze.width + maze.x) as usize;
-    let row = table_entry(pointer(maze.object + 0x208)?, pointer(maze.object + 0x210)?, 0x50, slot)?;
+    let row = table_entry(
+        pointer(maze.object + 0x208)?,
+        pointer(maze.object + 0x210)?,
+        0x50,
+        slot,
+    )?;
     let map_index = word(row).filter(|&map| map != 0 && map != u32::MAX)?;
-    Some(DungeonCell { map_index, x: maze.x, y: maze.y })
+    Some(DungeonCell {
+        map_index,
+        x: maze.x,
+        y: maze.y,
+    })
 }
 
 struct Maze {
@@ -219,12 +232,24 @@ fn maze(base: usize, binding: Binding) -> Option<Maze> {
     if !(1..=256).contains(&width) || !(1..=256).contains(&height) || x >= width || y >= height {
         return None;
     }
-    Some(Maze { object: maze, layout, width, height, x, y })
+    Some(Maze {
+        object: maze,
+        layout,
+        width,
+        height,
+        x,
+        y,
+    })
 }
 
 pub(crate) fn room_exits(base: usize, binding: Binding) -> Option<Vec<(Direction, [u32; 2])>> {
     let maze = maze(base, binding)?;
-    let grid = table_entry(pointer(maze.object + 0x900)?, pointer(maze.object + 0x908)?, 0x20, maze.layout)?;
+    let grid = table_entry(
+        pointer(maze.object + 0x900)?,
+        pointer(maze.object + 0x908)?,
+        0x20,
+        maze.layout,
+    )?;
     let begin = pointer(grid + 8)?;
     let end = pointer(grid + 0x10)?;
     if end.checked_sub(begin)? != (maze.width * maze.height) as usize * 4 {

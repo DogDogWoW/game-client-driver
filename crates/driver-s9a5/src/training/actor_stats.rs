@@ -42,8 +42,10 @@ fn passive_stats(base: usize, active: usize) -> Option<Value> {
             && read(base + 0x54b98c0) == Some(*b"\xf3\x41\x0f\x58\x87\x2c\x02\x00\x00")
             && read(base + 0x54ba9ff) == Some(*b"\xf3\x41\x0f\x58\x87\x20\x02\x00\x00")
             && read(base + 0x54baf1b) == Some(*b"\xf3\x41\x0f\x59\x87\x60\x03\x00\x00")
-            && read(base + 0x54baed5) == Some(*b"\xf3\x41\x0f\x59\x87\x5c\x03\x00\x00")).then_some(base)
-    }) != Some(base) {
+            && read(base + 0x54baed5) == Some(*b"\xf3\x41\x0f\x59\x87\x5c\x03\x00\x00"))
+        .then_some(base)
+    }) != Some(base)
+    {
         return None;
     }
     let bytes = read::<0x1a0>(active.checked_add(0x1c4)?)?;
@@ -53,7 +55,8 @@ fn passive_stats(base: usize, active: usize) -> Option<Value> {
 // The hit callbacks add and remove this pair within a single settlement.
 // Hold-time values can expose a leak, not the actual reduction of a given hit.
 pub(super) fn incoming(base: usize, actor: usize) -> Option<[f32; 2]> {
-    if !layout(base) || read(base + 0x41fcba)? != *b"\xf3\x0f\x58\x80\x14\x02\x00\x00"
+    if !layout(base)
+        || read(base + 0x41fcba)? != *b"\xf3\x0f\x58\x80\x14\x02\x00\x00"
         || read(base + 0x41fd02)? != *b"\xf3\x0f\x58\x80\x18\x02\x00\x00"
     {
         return None;
@@ -125,8 +128,8 @@ fn health(current: i64, row: &[u8; 0x38]) -> Option<dnf_native::Vital> {
     let wide = |i: usize| i64::from_le_bytes(row[i..i + 8].try_into().unwrap());
     let scale = factor(12) * factor(8) * factor(16) * factor(20);
     let limit = factor(0x18);
-    let mut max = (wide(0) as f64 * f64::from(scale) + wide(0x28) as f64)
-        * (1.0 + f64::from(factor(0x34)));
+    let mut max =
+        (wide(0) as f64 * f64::from(scale) + wide(0x28) as f64) * (1.0 + f64::from(factor(0x34)));
     if !limit.is_finite() || !max.is_finite() {
         return None;
     }
@@ -162,7 +165,11 @@ pub(super) fn hp(base: usize, actor: (usize, usize)) -> Option<dnf_native::Vital
     }
     let mode = || read(base + 0xc571430).map(|b| i32::from_le_bytes(b) > 0);
     let alternate = mode()?;
-    let row = read(actor.0.checked_add(if alternate { 0x119a8 } else { 0x3800 })?)?;
+    let row = read(
+        actor
+            .0
+            .checked_add(if alternate { 0x119a8 } else { 0x3800 })?,
+    )?;
     let current = crate::room_enemies::player_hp(base, actor.0)?;
     if mode()? != alternate || world::player_actor(base)? != actor {
         return None;
@@ -177,7 +184,10 @@ fn vigilante_hp_uses_effective_max_and_preserves_zero() {
     for i in [8, 12, 16, 20] {
         row[i..i + 4].copy_from_slice(&1f32.to_le_bytes());
     }
-    assert_eq!(json!(health(0, &row)), json!({"current":0,"max":5_000_000_000u64}));
+    assert_eq!(
+        json!(health(0, &row)),
+        json!({"current":0,"max":5_000_000_000u64})
+    );
     row[0x28..0x30].copy_from_slice(&3i64.to_le_bytes());
     row[0x34..].copy_from_slice(&0.5f32.to_le_bytes());
     row[0x18..0x1c].copy_from_slice(&0.5f32.to_le_bytes());
